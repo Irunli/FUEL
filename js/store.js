@@ -1,15 +1,20 @@
 // Persistent storage: IndexedDB (photos fit, no 5 MB limit) with localStorage fallback.
-// Migrates FUEL 1.x/2.0 prototype data from localStorage key 'fuel-diary-v1'.
+// Migrates prototype data (localStorage 'fuel-diary-v1') and older FUEL versions.
 const DB = 'fuel', STORE = 'kv', KEY = 'state', LEGACY = 'fuel-diary-v1', SETTINGS = 'fuel-settings';
 
-export const DEFAULT_MEMORY = [
-  { id: 'm1', name: 'Куриная грудка (сырая)', note: 'Всегда взвешиваю сырой. КБЖУ на 100 г.', unit: 'г', per: 100, k: 120, p: 23, f: 2.6, c: 0 },
-  { id: 'm2', name: 'Протеин LPN', note: 'Одна порция на воде.', unit: 'порция', per: 1, k: 130, p: 25, f: 1, c: 5 },
-  { id: 'm3', name: 'Капучино', note: 'Одна чашка без сахара.', unit: 'шт', per: 1, k: 120, p: 6, f: 6, c: 10.5 },
+export const DEFAULT_DISHES = [
+  { id: 'm1', name: 'Куриная грудка (сырая)', note: 'Взвешиваю сырой', unit: 'г', per: 100, k: 120, p: 23, f: 2.6, c: 0, uses: 0 },
+  { id: 'm3', name: 'Капучино', note: 'Без сахара', unit: 'шт', per: 1, k: 120, p: 6, f: 6, c: 10.5, uses: 0 },
+  { id: 'm4', name: 'Яйцо куриное', note: '', unit: 'шт', per: 1, k: 78, p: 6.3, f: 5.3, c: 0.6, uses: 0 },
 ];
 
 export function blankState() {
-  return { v: 3, goals: { k: 1850, p: 110, f: 70, c: 180 }, days: {}, memory: structuredClone(DEFAULT_MEMORY), lab: [], costs: [], comparisons: [] };
+  return { v: 4, goals: { k: 1850, p: 110, f: 70, c: 180 }, days: {}, memory: structuredClone(DEFAULT_DISHES), rules: '', lab: [], costs: [], comparisons: [], chats: {}, body: {} };
+}
+
+export function mealTypeByTime(t = new Date()) {
+  const h = new Date(t).getHours();
+  return h < 11 ? 'breakfast' : h < 16 ? 'lunch' : h < 21 ? 'dinner' : 'snack';
 }
 
 export function normalize(s) {
@@ -17,9 +22,23 @@ export function normalize(s) {
   s = s && typeof s === 'object' ? s : {};
   const out = { ...b, ...s, goals: { ...b.goals, ...(s.goals || {}) } };
   for (const k of ['memory', 'lab', 'costs', 'comparisons']) if (!Array.isArray(out[k])) out[k] = k === 'memory' ? b.memory : [];
-  if (!out.days || typeof out.days !== 'object') out.days = {};
-  for (const l of out.lab) if (!l.logs || typeof l.logs !== 'object') l.logs = {};
-  out.v = 3;
+  for (const k of ['days', 'chats', 'body']) if (!out[k] || typeof out[k] !== 'object' || Array.isArray(out[k])) out[k] = {};
+  if (typeof out.rules !== 'string') out.rules = '';
+  // meals: ensure meal type
+  for (const arr of Object.values(out.days)) if (Array.isArray(arr)) for (const m of arr) { if (!m.meal) m.meal = m.t ? mealTypeByTime(m.t) : 'snack'; }
+  // dishes: units + usage counter
+  for (const d of out.memory) { d.unit ||= 'порция'; d.per ||= (d.unit === 'г' || d.unit === 'мл') ? 100 : 1; d.uses ||= 0; }
+  // Lab v1 (one metric, score) → v2 (several metrics, scores map)
+  for (const l of out.lab) {
+    if (!Array.isArray(l.metrics)) {
+      const name = (l.metric || 'Самочувствие').trim();
+      l.metrics = [{ name, baseline: Number.isFinite(l.baseline) ? l.baseline : null }];
+      for (const v of Object.values(l.logs || {})) if (v && v.scores === undefined) v.scores = { [name]: v.score };
+      delete l.metric; delete l.baseline;
+    }
+    if (!l.logs || typeof l.logs !== 'object') l.logs = {};
+  }
+  out.v = 4;
   return out;
 }
 
@@ -73,9 +92,8 @@ let timer = null, pending = null;
 export function save(state, { now = false } = {}) {
   pending = state;
   clearTimeout(timer);
-  const run = () => flush();
-  if (now) return run();
-  timer = setTimeout(run, 250);
+  if (now) return flush();
+  timer = setTimeout(flush, 250);
   return Promise.resolve(true);
 }
 export async function flush() {
@@ -109,6 +127,6 @@ export async function storageInfo() {
   return out;
 }
 
-// Small device-local settings (AI endpoint etc.) — kept outside the diary so backups don't leak tokens.
+// Device-local settings (AI server, access code) — kept out of backups.
 export function getSettings() { try { return JSON.parse(localStorage.getItem(SETTINGS)) || {}; } catch { return {}; } }
 export function setSettings(v) { try { localStorage.setItem(SETTINGS, JSON.stringify(v)); } catch {} }

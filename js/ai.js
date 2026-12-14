@@ -1,5 +1,6 @@
-// Client side of the AI integration. Talks only to the user's own proxy (worker/),
-// which holds the OpenAI key. Endpoints: GET /health, POST /analyze, POST /transcribe.
+// Client side of the AI. Talks only to the user's own server (worker/), which holds the OpenAI key:
+// OpenAI does not accept requests straight from a browser.
+//   GET /health · POST /chat · POST /transcribe (· POST /analyze, legacy)
 import { getSettings } from './store.js';
 
 export function aiConfig() { const s = getSettings(); return { url: (s.aiUrl || '').replace(/\/+$/, ''), token: s.aiToken || '' }; }
@@ -16,21 +17,25 @@ async function call(path, init = {}, timeout = 60000) {
     return body;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Сервер не ответил вовремя');
-    if (e instanceof TypeError) throw new Error('Нет связи с AI-сервером');
+    if (e instanceof TypeError) throw new Error(navigator.onLine ? 'Нет связи с AI-сервером' : 'Нет интернета');
     throw e;
   } finally { clearTimeout(t); }
 }
 
 export const health = () => call('/health', {}, 10000);
 
-/** @returns {Promise<{name:string,items:{name:string,grams:number|null,k:number,p:number,f:number,c:number}[],total:{k,p,f,c},confidence:string,notes:string}>} */
-export function analyze({ text = '', image = '', rules = [] }) {
-  return call('/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, image, rules, locale: 'ru' }) }, 90000);
+/**
+ * One coach turn. The server returns what to change in the day's diary.
+ * @param {{text:string, images:string[], diary:object[], dishes:object[], rules:string, history:object[], date:string, now:string}} req
+ * @returns {Promise<{reply:string, ops:{op:'add'|'update'|'delete', id:string|null, meal:object|null}[]}>}
+ */
+export function chat(req) {
+  return call('/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...req, locale: 'ru' }) }, 120000);
 }
 
 export async function transcribe(blob) {
   const fd = new FormData();
-  const ext = (blob.type.includes('mp4') || blob.type.includes('m4a')) ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+  const ext = (blob.type.includes('mp4') || blob.type.includes('m4a') || blob.type.includes('aac')) ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
   fd.append('file', blob, 'voice.' + ext);
   return call('/transcribe', { method: 'POST', body: fd }, 60000);
 }
@@ -43,7 +48,7 @@ export async function startRecording() {
   const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
   const chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-  rec.start();
+  rec.start(250);
   return {
     stop: () => new Promise(res => {
       rec.onstop = () => { stream.getTracks().forEach(t => t.stop()); res(new Blob(chunks, { type: rec.mimeType || type || 'audio/mp4' })); };
@@ -58,13 +63,10 @@ export function browserDictation(onText, onEnd) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return null;
   try {
-    const r = new SR(); r.lang = 'ru-RU'; r.interimResults = false;
-    r.onresult = e => onText(Array.from(e.results).map(x => x[0].transcript).join(' '));
+    const r = new SR(); r.lang = 'ru-RU'; r.interimResults = false; r.continuous = true;
+    let text = '';
+    r.onresult = e => { text = Array.from(e.results).map(x => x[0].transcript).join(' '); onText(text); };
     r.onerror = () => onEnd(false); r.onend = () => onEnd(true);
     r.start(); return r;
   } catch { return null; }
-}
-
-export function chatgptPrompt(desc, rules) {
-  return `Оцени КБЖУ всей съеденной порции по описанию и фото (если приложено).${rules.length ? ' Мои правила: ' + rules.join('; ') + '.' : ''} Не выдумывай точный вес, если его нет — оцени типичную порцию. Верни только JSON: {"name":"название","k":350,"p":28,"f":22,"c":10}. k — ккал, p/f/c — граммы. Описание: ${desc || 'по фото'}.`;
 }

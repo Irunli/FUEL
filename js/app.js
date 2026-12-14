@@ -2,9 +2,10 @@ import * as store from './store.js';
 import * as ai from './ai.js';
 import { searchFoods } from './foods.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const $ = id => document.getElementById(id);
-const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
+const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
+const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
 const fmt = n => Math.round((Number(n) || 0) * 10) / 10;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
 const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -12,445 +13,704 @@ const asDate = s => new Date(s + 'T12:00:00');
 const shift = (s, n) => { const d = asDate(s); d.setDate(d.getDate() + n); return localDate(d); };
 const sum = (items = []) => items.reduce((a, b) => { for (const x of 'kpfc') a[x] += Number(b[x]) || 0; return a; }, { k: 0, p: 0, f: 0, c: 0 });
 const money = v => Math.round(v || 0).toLocaleString('ru-RU') + ' Rp';
+const plural = (n, a, b, c) => { n = Math.abs(Math.round(n)) % 100; const d = n % 10; return n > 10 && n < 20 ? c : d > 1 && d < 5 ? b : d === 1 ? a : c; };
+const num = v => { const x = Number(String(v).replace(',', '.')); return Number.isFinite(x) && x >= 0 ? x : 0; };
 const MACROS = [['p', 'Белки', 'var(--p)'], ['f', 'Жиры', 'var(--f)'], ['c', 'Углеводы', 'var(--c)']];
+const MT = { breakfast: 'Завтрак', lunch: 'Обед', dinner: 'Ужин', snack: 'Перекус' };
+const MT_ORDER = ['breakfast', 'lunch', 'dinner', 'snack'];
 const CATEGORIES = ['кафе', 'продукты', 'доставка', 'добавки', 'другое'];
+const LAB_CHANGES = ['Без молочки', 'Без сахара', 'Без кофе после 14:00', 'Без глютена', 'Без алкоголя', 'Больше белка'];
+const LAB_METRICS = ['Кожа', 'Сон', 'Энергия', 'Настроение', 'Пищеварение', 'Вздутие', 'Тяга к сладкому'];
 
 let state, selected = localDate(), period = 7;
+const undoMap = new Map();
 
 // ---------- infra ----------
-function persist() { store.save(state); }
-function toast(t, ms = 3000) {
-  const n = $('toast'); n.textContent = t; n.hidden = false; n.classList.remove('show'); void n.offsetWidth; n.classList.add('show');
-  clearTimeout(toast.t); toast.t = setTimeout(() => { n.hidden = true; }, ms);
+const persist = () => store.save(state);
+function toast(t, opts = {}) {
+  const n = $('toast'), a = $('toastAct');
+  $('toastText').textContent = t; n.hidden = false; n.classList.remove('show'); void n.offsetWidth; n.classList.add('show');
+  a.hidden = !opts.action; a.textContent = opts.action || ''; a.onclick = opts.action ? () => { n.hidden = true; opts.fn(); } : null;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { n.hidden = true; }, opts.ms || (opts.action ? 5000 : 2800));
 }
-window.addEventListener('fuel:save-error', () => toast('Не удалось сохранить. Сделай экспорт данных.', 5000));
-function openSheet(d) { if (!d.open) d.showModal(); d.querySelector('.sheetbody').scrollTop = 0; }
-function closeSheet(d) { if (d.open) d.close(); }
+window.addEventListener('fuel:save-error', () => toast('Не удалось сохранить. Сделай экспорт данных.', { ms: 5000 }));
+function sheet(title, build) {
+  $('sheetTitle').textContent = title;
+  const c = $('sheetContent'); c.replaceChildren(); build(c);
+  const d = $('sheet'); if (!d.open) d.showModal(); d.querySelector('.sheetbody').scrollTop = 0;
+  return c;
+}
+const closeSheet = () => { const d = $('sheet'); if (d.open) d.close(); };
+function field(label, input) { const w = el('div'); const l = el('label', 'f', label); if (input.id) l.htmlFor = input.id; w.append(l, input); return w; }
+function inp(type, value, attrs = {}) { const i = el('input'); i.type = type; if (value !== undefined && value !== null) i.value = value; Object.assign(i, attrs); if (type === 'number') { i.inputMode = 'decimal'; i.step = attrs.step || 'any'; } return i; }
+function seg(options, value, onChange) {
+  const s = el('div', 'seg glass');
+  for (const [v, label] of options) { const b = btn(v === value ? 'on' : '', label, () => { s.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); s.value = v; onChange?.(v); }); s.append(b); }
+  s.value = value; return s;
+}
+function chips(options, selectedSet, { multi = true, onChange } = {}) {
+  const w = el('div', 'qchips');
+  for (const o of options) {
+    const b = btn(selectedSet.has(o) ? 'on' : '', o, () => {
+      if (multi) { selectedSet.has(o) ? selectedSet.delete(o) : selectedSet.add(o); b.classList.toggle('on'); }
+      else { selectedSet.clear(); selectedSet.add(o); w.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); }
+      onChange?.();
+    });
+    w.append(b);
+  }
+  return w;
+}
+async function compress(file, max, q) {
+  const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+  const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+  const draw = m => { const s = Math.min(1, m / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * s); cv.height = Math.round(im.height * s); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', q); };
+  return { full: draw(max), thumb: draw(360) };
+}
 
 // ---------- navigation ----------
-const PAGES = ['track', 'memory', 'lab', 'eco', 'stats', 'settings'];
+const PAGES = ['track', 'dishes', 'lab', 'eco', 'stats', 'settings'];
 function go(page, { push = true } = {}) {
+  if (page === 'memory') page = 'dishes';
+  if (page === 'chat') { go('track', { push: false }); openChat(); return; }
   if (!PAGES.includes(page)) page = 'track';
+  closeChat(true);
   for (const p of PAGES) $('page-' + p).hidden = p !== page;
   document.querySelectorAll('.tabbar [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === page));
+  $('dock').hidden = page !== 'track';
   if (push && location.hash.slice(1) !== page) history.replaceState(null, '', '#' + page);
   renderPage(page);
   scrollTo(0, 0);
 }
-function current() { return PAGES.find(p => !$('page-' + p).hidden) || 'track'; }
+const current = () => PAGES.find(p => !$('page-' + p).hidden) || 'track';
 function renderPage(p = current()) {
-  ({ track: renderTrack, memory: renderMemory, lab: renderLab, eco: renderEco, stats: renderStats, settings: renderSettings })[p]();
+  ({ track: renderTrack, dishes: renderDishes, lab: renderLab, eco: renderEco, stats: renderStats, settings: renderSettings })[p]();
 }
-addEventListener('hashchange', () => go(location.hash.slice(1), { push: false }));
+addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h.startsWith('health')) return importHealth(h); go(h, { push: false }); });
 
-// ---------- TRACK ----------
+// ---------- TODAY ----------
 function dayText(d) {
-  const t = localDate();
-  const base = asDate(d).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
-  return d === t ? 'Сегодня, ' + base.split(', ').slice(1).join(', ') : d === shift(t, -1) ? 'Вчера, ' + base.split(', ').slice(1).join(', ') : base;
+  const t = localDate(), base = asDate(d).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
+  const tail = base.split(', ').slice(1).join(', ');
+  return d === t ? 'Сегодня, ' + tail : d === shift(t, -1) ? 'Вчера, ' + tail : base;
 }
+const dayMeals = (d = selected) => state.days[d] || [];
 function renderTrack() {
-  const items = state.days[selected] || [], s = sum(items), g = state.goals;
+  const items = dayMeals(), s = sum(items), g = state.goals;
   $('day').value = selected; $('dayText').textContent = dayText(selected);
-  $('dayLabel').textContent = selected === localDate() ? 'Сегодня · дневная цель' : 'Дневная цель';
   $('total').textContent = Math.round(s.k);
-  $('goalText').textContent = 'из ' + g.k + ' ккал';
-  $('remainLabel').textContent = s.k > g.k ? 'Сверх цели' : 'Осталось';
-  $('remain').textContent = Math.round(Math.abs(g.k - s.k));
-  $('percent').textContent = Math.round(s.k / g.k * 100) + '% цели';
+  const over = s.k > g.k;
+  $('remainLabel').textContent = over ? 'Сверх цели' : 'Осталось';
+  $('remain').textContent = Math.round(Math.abs(g.k - s.k)).toLocaleString('ru-RU');
+  $('goalText').textContent = 'ккал из ' + g.k.toLocaleString('ru-RU');
   $('ring').setAttribute('stroke-dasharray', `${Math.min(s.k / g.k, 1) * 408.4} 408.4`);
   $('ring').setAttribute('stroke', s.k > g.k * 1.05 ? 'var(--f)' : 'var(--accent)');
   $('ring').style.opacity = s.k > 0 ? 1 : 0;
   const mac = $('macros'); mac.replaceChildren();
   for (const [key, name, color] of MACROS) {
     const a = el('div', 'macro'); a.append(el('span', 'small', name));
-    const b = el('strong', '', fmt(s[key]) + ' '); b.append(el('small', '', '/ ' + g[key] + ' г')); a.append(b);
-    const t = el('div', 'track'), f = el('i'); f.style.width = Math.min(100, s[key] / g[key] * 100) + '%'; f.style.background = color; t.append(f);
-    a.append(t, el('div', 'small', s[key] >= g[key] ? '✓ цель' : 'ещё ' + fmt(g[key] - s[key]) + ' г')); mac.append(a);
+    const b = el('strong', '', Math.round(s[key]) + ' '); b.append(el('small', '', '/ ' + g[key] + ' г')); a.append(b);
+    const t = el('div', 'track'), f = el('i'); f.style.width = Math.min(100, s[key] / g[key] * 100) + '%'; f.style.background = color; t.append(f); a.append(t); mac.append(a);
   }
-  $('count').textContent = items.length ? items.length + ' ' + plural(items.length, 'запись', 'записи', 'записей') : '';
+  renderNudges(); renderQuick();
   const box = $('meals'); box.replaceChildren();
-  if (!items.length) box.append(el('p', 'emptymsg', 'Пока ничего. Добавь первый приём пищи — фото, голосом или текстом.'));
-  for (const m of items) {
-    const r = el('button', 'row'); r.type = 'button';
-    let pic; if (m.photo) { pic = el('img', 'thumb'); pic.src = m.photo; pic.alt = ''; } else pic = el('div', 'thumb', m.icon || '🍽');
-    const n = el('div', 'rowmain'); n.append(el('b', '', m.name), el('small', '', `Б ${fmt(m.p)} · Ж ${fmt(m.f)} · У ${fmt(m.c)}${m.approx ? ' · ≈' : ''}`));
-    r.append(pic, n, el('span', 'rowend', Math.round(m.k) + ' ккал'), el('span', 'chev', '›'));
-    r.addEventListener('click', () => openMeal('edit', m.id));
-    box.append(r);
+  if (!items.length) {
+    const e = el('div', 'card glass emptyhero');
+    e.append(el('b', '', selected === localDate() ? 'Что сегодня ел?' : 'В этот день записей нет'),
+      el('p', '', 'Сфоткай тарелку или нажми 🎙 и расскажи: «на завтрак омлет из трёх яиц и капучино». Тренер сам разложит по приёмам и посчитает.'), el('div', 'arrow', '↓'));
+    box.append(e);
   }
-  $('aiStatusNote').textContent = ai.aiReady() ? 'AI подключён: фото, голос и текст распознаются автоматически. Оценки приблизительные — проверяй.' : 'AI-сервер не подключён: используй шаблоны, базу продуктов или ChatGPT вручную. Подключение — в ⚙.';
-}
-function plural(n, a, b, c) { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? c : d > 1 && d < 5 ? b : d === 1 ? a : c; }
-
-// ---------- MEAL SHEET ----------
-const meal = { editing: null, mode: 'text', photo: '', base: null, recorder: null, dictation: null, ctl: null };
-function setMode(mode) {
-  meal.mode = mode;
-  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  document.querySelectorAll('#mealSheet [data-pane]').forEach(p => { p.hidden = !p.dataset.pane.split(' ').includes(mode); });
-  if (mode !== 'voice') stopVoice(true);
-  if (mode === 'db') { renderDbResults(); }
-  updateAiBtn();
-}
-function updateAiBtn() {
-  const btn = $('aiBtn'), ready = ai.aiReady();
-  btn.querySelector('span').textContent = ready ? (meal.mode === 'photo' ? 'Распознать фото' : 'Рассчитать AI') : 'AI не подключён';
-  btn.classList.toggle('primary', ready); btn.classList.toggle('ghost', !ready);
-  $('manualAI').open = !ready && meal.mode === 'photo';
-}
-function openMeal(mode, id) {
-  meal.editing = id || null; meal.photo = ''; meal.base = null;
-  $('mealForm').reset(); $('approx').checked = true; $('aiResult').hidden = true; $('aiJson').value = '';
-  $('preview').hidden = true; $('preview').removeAttribute('src'); $('qtyBox').hidden = true; $('dbResults').hidden = true; $('dbQuery').value = '';
-  $('deleteMeal').hidden = !meal.editing; $('toMemory').closest('label').hidden = !!meal.editing;
-  $('modeSeg').hidden = !!meal.editing;
-  $('mealTitle').textContent = meal.editing ? 'Запись' : 'Добавить еду';
-  if (meal.editing) {
-    const m = (state.days[selected] || []).find(x => x.id === id); if (!m) return;
-    for (const x of ['name', 'k', 'p', 'f', 'c', 'description']) $(x).value = m[x] ?? '';
-    $('approx').checked = !!m.approx; meal.photo = m.photo || '';
-    if (m.base) { setBase(m.base, m.qty ?? m.base.per, false); }
-    if (meal.photo) { $('preview').src = meal.photo; $('preview').hidden = false; }
-    setMode('text');
-    document.querySelectorAll('#mealSheet [data-pane]').forEach(p => p.hidden = !p.dataset.pane.includes('text'));
-    $('preview').hidden = !meal.photo; if (meal.photo) $('preview').closest('[data-pane]').hidden = false;
-    document.querySelector('#mealSheet .dropzone').hidden = true;
-  } else {
-    document.querySelector('#mealSheet .dropzone').hidden = false;
-    setMode(mode);
+  for (const mt of MT_ORDER) {
+    const list = items.filter(m => (m.meal || 'snack') === mt); if (!list.length) continue;
+    const g2 = el('div', 'mealgroup'), head = el('div', 'gh');
+    head.append(el('b', '', MT[mt]), el('span', '', Math.round(sum(list).k) + ' ккал')); g2.append(head);
+    const card = el('div', 'card tight glass'); card.style.margin = '0';
+    for (const m of list) card.append(mealRow(m, () => openMealEdit(m.id)));
+    g2.append(card); box.append(g2);
   }
-  openSheet($('mealSheet'));
-  if (mode === 'text' && !id) setTimeout(() => $('description').focus({ preventScroll: true }), 300);
+  const chat = state.chats[selected] || [], last = [...chat].reverse().find(x => x.role === 'ai' && !x.error);
+  $('chatLink').hidden = !chat.length;
+  $('chatLinkText').textContent = last ? last.text : 'Чат с тренером';
 }
-function fill(v, approx = true) {
-  if (v.name !== undefined) $('name').value = v.name;
-  for (const x of 'kpfc') $(x).value = fmt(v[x]);
-  $('approx').checked = approx;
+function mealRow(m, onClick) {
+  const r = el('button', 'row'); r.type = 'button';
+  let pic; if (m.photo) { pic = el('img', 'thumb'); pic.src = m.photo; pic.alt = ''; } else pic = el('div', 'thumb', m.icon || ({ ai: '✨', dish: '★', off: '▦' })[m.source] || '🍽');
+  const n = el('div', 'rowmain'); n.append(el('b', '', m.name), el('small', '', `Б ${Math.round(m.p)} · Ж ${Math.round(m.f)} · У ${Math.round(m.c)}${m.approx ? ' · ≈' : ''}`));
+  r.append(pic, n, el('span', 'rowend', Math.round(m.k) + ' ккал'), el('span', 'chev', '›'));
+  r.addEventListener('click', onClick); return r;
 }
-function setBase(base, qty, apply = true) {
-  meal.base = base;
-  $('qtyBox').hidden = false;
-  $('qtyUnit').textContent = base.unit || 'г';
-  $('qtyLabel').textContent = base.unit === 'г' ? `Вес, г (данные на ${base.per} г)` : 'Количество';
-  $('qty').value = qty ?? base.per;
-  if (apply) applyQty();
-}
-function applyQty() {
-  const b = meal.base; if (!b) return;
-  const q = Number($('qty').value); if (!Number.isFinite(q) || q < 0) return;
-  const factor = q / (b.per || 1);
-  const v = {}; for (const x of 'kpfc') v[x] = b[x] * factor;
-  const suffix = b.unit === 'г' ? ` · ${fmt(q)} г` : q !== 1 ? ` × ${fmt(q)}` : '';
-  v.name = b.name + suffix;
-  fill(v, $('approx').checked);
-}
-$('qty').addEventListener('input', applyQty);
-
-// photo
-async function readPhoto(file) {
-  if (!file) return;
-  try {
-    const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
-    const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-    const scale = Math.min(1, 1024 / Math.max(im.width, im.height));
-    const cv = document.createElement('canvas'); cv.width = Math.round(im.width * scale); cv.height = Math.round(im.height * scale);
-    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
-    meal.photo = cv.toDataURL('image/jpeg', .72);
-    $('preview').src = meal.photo; $('preview').hidden = false;
-    if (ai.aiReady()) runAI();
-    else toast('Фото добавлено. Подключи AI или посчитай через ChatGPT.');
-  } catch { toast('Не удалось открыть фото'); }
-}
-for (const id of ['photoCam', 'photoLib']) $(id).addEventListener('change', e => { readPhoto(e.target.files[0]); e.target.value = ''; });
-
-// AI
-function memoryRules() { return state.memory.filter(m => m.note).map(m => `${m.name}: ${m.note}`).slice(0, 30); }
-async function runAI() {
-  if (!ai.aiReady()) { $('manualAI').open = true; toast('Подключи AI-сервер в настройках или используй ChatGPT вручную'); return; }
-  const text = $('description').value.trim();
-  if (!text && !meal.photo) { toast('Добавь фото или описание'); return; }
-  const btn = $('aiBtn'); btn.disabled = true; const label = btn.querySelector('span').textContent;
-  btn.querySelector('span').replaceChildren(el('span', 'spinner'), document.createTextNode(' Считаю…'));
-  try {
-    const r = await ai.analyze({ text, image: meal.mode === 'photo' || meal.photo ? meal.photo : '', rules: memoryRules() });
-    showAIResult(r);
-  } catch (e) { toast(e.message || 'Ошибка AI', 4500); }
-  finally { btn.disabled = false; btn.querySelector('span').textContent = label; }
-}
-function showAIResult(r) {
-  const t = r.total || sum(r.items || []);
-  const box = $('aiResult'); box.replaceChildren(); box.hidden = false;
-  const head = el('div'); head.append(el('b', '', r.name || 'Результат'), el('span', 'small', `  · уверенность: ${({ high: 'высокая', medium: 'средняя', low: 'низкая' })[r.confidence] || r.confidence || '—'}`));
-  box.append(head);
-  if (r.items?.length) {
-    const ul = el('ul', 'result');
-    for (const it of r.items) { const li = el('li'); li.append(el('span', '', it.name + (it.grams ? ` · ${fmt(it.grams)} г` : '')), el('span', 'small', `${Math.round(it.k)} ккал · Б${fmt(it.p)} Ж${fmt(it.f)} У${fmt(it.c)}`)); ul.append(li); }
-    box.append(ul);
+function renderNudges() {
+  const box = $('nudges'); box.replaceChildren();
+  const today = localDate();
+  if (selected !== today) return;
+  // gentle return after a break — no streaks, no guilt
+  const dates = Object.keys(state.days).filter(d => state.days[d]?.length && d < today).sort();
+  const lastD = dates[dates.length - 1];
+  if (!dayMeals().length && lastD && (asDate(today) - asDate(lastD)) / 864e5 >= 3) {
+    const n = el('div', 'nudge glass'); const ic = el('div', 'ic', '👋'); const t = el('div');
+    t.append(el('b', '', 'С возвращением'), el('small', '', 'Пропуски не считаются нулём и ничего не портят. Начни с того, что съел сегодня.')); n.append(ic, t); box.append(n);
   }
-  if (r.notes) box.append(el('p', 'note', r.notes));
-  setBase({ name: r.name || 'Блюдо', unit: 'порция', per: 1, k: t.k, p: t.p, f: t.f, c: t.c }, 1);
-  $('approx').checked = true;
+  for (const l of state.lab) {
+    const end = shift(l.start, l.duration - 1);
+    if (today < l.start || today > end || l.logs[today]) continue;
+    const n = btn('nudge glass'); const ic = el('div', 'ic'); ic.innerHTML = '<svg><use href="#i-lab"/></svg>';
+    const t = el('div'); t.append(el('b', '', 'Lab · ' + l.name), el('small', '', 'Как сегодня ' + l.metrics.map(m => m.name.toLowerCase()).join(', ') + '? 10 секунд'));
+    n.append(ic, t, el('span', 'chev', '›')); n.onclick = () => openCheckin(l.id); box.append(n);
+  }
+}
+function renderQuick() {
+  const row = $('quick'); row.replaceChildren();
+  const y = dayMeals(shift(selected, -1));
+  if (y.length && dayMeals().length < y.length) {
+    const c = btn('chip glass'); c.innerHTML = '<svg><use href="#i-repeat"/></svg>'; c.append('Как вчера ', el('small', '', Math.round(sum(y).k) + ' ккал'));
+    c.onclick = repeatYesterday; row.append(c);
+  }
+  const dishes = state.memory.filter(d => Number.isFinite(d.k)).sort((a, b) => (b.uses || 0) - (a.uses || 0) || (b.lastUsed || 0) - (a.lastUsed || 0)).slice(0, 8);
+  for (const d of dishes) {
+    const q = d.lastQty ?? d.per, kk = Math.round(d.k * q / (d.per || 1));
+    const c = btn('chip glass', '＋ ' + d.name + ' '); c.append(el('small', '', kk + ''));
+    c.onclick = () => { const id = addFromDish(d, q); toast(`${d.name} · ${kk} ккал`, { action: 'Отменить', fn: () => removeMeal(id) }); };
+    row.append(c);
+  }
+  row.hidden = !row.children.length;
+}
+function addMeal(m, date = selected) {
+  const entry = { id: uid(), t: Date.now(), meal: store.mealTypeByTime(), approx: true, ...m };
+  for (const x of 'kpfc') entry[x] = fmt(entry[x]);
+  state.days[date] = [...(state.days[date] || []), entry];
+  persist(); store.requestPersist();
+  if (current() === 'track') renderTrack();
+  return entry.id;
+}
+function removeMeal(id, date = selected) {
+  state.days[date] = (state.days[date] || []).filter(x => x.id !== id);
+  if (!state.days[date].length) delete state.days[date];
+  persist(); renderPage();
+}
+function addFromDish(d, q, meal) {
+  const f = q / (d.per || 1);
+  d.uses = (d.uses || 0) + 1; d.lastQty = q; d.lastUsed = Date.now();
+  const suffix = d.unit === 'г' || d.unit === 'мл' ? ` · ${fmt(q)} ${d.unit}` : q !== 1 ? ` × ${fmt(q)}` : '';
+  return addMeal({ name: d.name + suffix, k: d.k * f, p: d.p * f, f: d.f * f, c: d.c * f, source: 'dish', dishId: d.id, approx: false,
+    base: { name: d.name, unit: d.unit, per: d.per, k: d.k, p: d.p, f: d.f, c: d.c }, qty: q, ...(meal ? { meal } : {}) });
+}
+function repeatYesterday() {
+  const y = dayMeals(shift(selected, -1)); const ids = [];
+  for (const m of y) { const { id, t, ...rest } = m; ids.push(addMeal({ ...rest })); }
+  toast(`Добавил ${y.length} ${plural(y.length, 'запись', 'записи', 'записей')} как вчера`, { action: 'Отменить', fn: () => { state.days[selected] = dayMeals().filter(m => !ids.includes(m.id)); persist(); renderTrack(); } });
 }
 
-// voice
-async function toggleVoice() {
-  if (meal.recorder) {
-    const rec = meal.recorder; meal.recorder = null; setRec(false, 'Расшифровываю…');
-    try {
-      const blob = await rec.stop();
-      const { text } = await ai.transcribe(blob);
-      if (!text) throw new Error('Не удалось разобрать речь');
-      $('description').value = ($('description').value ? $('description').value + ' ' : '') + text;
-      $('recHint').textContent = 'Готово. Считаю КБЖУ…';
-      await runAI();
-      $('recHint').textContent = 'Можно дополнить и записать ещё раз';
-    } catch (e) { $('recHint').textContent = 'Нажми и скажи, что съел'; toast(e.message, 4500); }
-    return;
-  }
-  if (meal.dictation) { meal.dictation.stop(); return; }
+// ---------- COMPOSER ----------
+const comp = { images: [], recorder: null, dictation: null, timer: null, busy: false };
+const msg = $('msg');
+function syncComposer() {
+  const has = msg.value.trim() || comp.images.length;
+  $('sendBtn').hidden = !has || !!comp.recorder;
+  $('micBtn').hidden = !!msg.value.trim() && !comp.recorder;
+  const a = $('attach'); a.replaceChildren(); a.hidden = !comp.images.length;
+  comp.images.forEach((im, i) => { const th = el('div', 'th'); const img = el('img'); img.src = im.thumb; img.alt = ''; th.append(img, btn('rm', '✕', () => { comp.images.splice(i, 1); syncComposer(); })); a.append(th); });
+  msg.style.height = 'auto'; msg.style.height = Math.min(132, msg.scrollHeight) + 'px';
+}
+msg.addEventListener('input', syncComposer);
+msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFromComposer(); } });
+$('photoIn').addEventListener('change', async e => {
+  const files = [...e.target.files].slice(0, 4 - comp.images.length); e.target.value = '';
+  for (const f of files) { try { comp.images.push(await compress(f, 1280, .74)); } catch { toast('Не удалось открыть фото'); } }
+  syncComposer();
+  if (comp.images.length && !msg.value.trim()) toast(ai.aiReady() ? 'Добавь голосом или текстом, что это, или сразу отправь' : 'Фото добавлено');
+});
+$('sendBtn').addEventListener('click', () => sendFromComposer());
+$('micBtn').addEventListener('click', toggleMic);
+function sendFromComposer(extraText = '') {
+  const text = [msg.value.trim(), extraText.trim()].filter(Boolean).join(' ');
+  if (!text && !comp.images.length) return;
+  const images = comp.images.splice(0); msg.value = ''; syncComposer(); msg.blur();
+  send({ text, images });
+}
+async function toggleMic() {
+  if (comp.recorder) return stopRecording(true);
+  if (comp.dictation) { comp.dictation.stop(); return; }
   if (ai.aiReady() && ai.canRecord()) {
-    try { meal.recorder = await ai.startRecording(); setRec(true, 'Говори… нажми ещё раз, чтобы закончить'); }
-    catch { toast('Нет доступа к микрофону. Разреши его в настройках Safari.', 5000); }
+    try { comp.recorder = await ai.startRecording(); } catch { toast('Разреши доступ к микрофону в настройках Safari', { ms: 5000 }); return; }
+    setRecUI(true, 'Говори, что съел… нажми ■, чтобы отправить');
+    const t0 = Date.now(); comp.timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (s >= 120) stopRecording(true); }, 250);
     return;
   }
-  meal.dictation = ai.browserDictation(t => { $('description').value = ($('description').value ? $('description').value + ' ' : '') + t; },
-    ok => { meal.dictation = null; setRec(false, ok ? 'Проверь текст и нажми «По шаблонам» или заполни КБЖУ' : 'Нажми и скажи, что съел'); });
-  if (meal.dictation) setRec(true, 'Слушаю…');
-  else { $('description').focus(); toast('Используй 🎙 на клавиатуре iPhone для диктовки', 4000); }
+  comp.dictation = ai.browserDictation(t => { msg.value = t; }, () => { comp.dictation = null; setRecUI(false); syncComposer(); });
+  if (comp.dictation) setRecUI(true, 'Слушаю… нажми ■, когда закончишь');
+  else { msg.focus(); toast('Нажми 🎙 на клавиатуре iPhone и надиктуй', { ms: 4000 }); }
 }
-function setRec(on, hint) { $('recBtn').classList.toggle('live', on); $('recBtn').querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-mic'); if (hint) $('recHint').textContent = hint; }
-function stopVoice(cancel) {
-  if (meal.recorder) { if (cancel) meal.recorder.cancel(); meal.recorder = null; }
-  if (meal.dictation) { try { meal.dictation.abort(); } catch {} meal.dictation = null; }
-  setRec(false, 'Нажми и скажи, что съел');
+function setRecUI(on, hint) {
+  $('recbar').hidden = !on; msg.hidden = on; $('recTime').textContent = '0:00';
+  if (hint) $('recHint').textContent = hint;
+  const m = $('micBtn'); m.classList.toggle('rec', on); m.classList.toggle('accent', !on);
+  m.querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-mic');
+  syncComposer();
 }
-$('recBtn').addEventListener('click', toggleVoice);
-
-// templates (local, offline): "грудка 150 г, капучино 2, LPN"
-function stem(s) { return s.toLowerCase().replace(/[^a-zа-яё0-9 ]/gi, ' ').split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, Math.max(4, w.length - 2))); }
-function estimateFromTemplates() {
-  const t = $('description').value.trim(); if (!t) return toast('Опиши, что съел');
-  const parts = t.split(/[,;\n+]|\sи\s/i).map(s => s.trim()).filter(Boolean);
-  const pool = state.memory.filter(m => Number.isFinite(m.k));
-  const found = [], missing = [];
-  for (const part of parts) {
-    const low = part.toLowerCase();
-    const m = pool.find(x => stem(x.name).some(w => low.includes(w)));
-    if (!m) { missing.push(part); continue; }
-    const unit = m.unit || 'порция', per = m.per || (unit === 'г' ? 100 : 1);
-    const g = low.match(/(\d+(?:[.,]\d+)?)\s*(?:грамм[а-яё]*|гр?)(?![а-яё])/i), n = low.match(/(?:^|\s|×|x|х)(\d+(?:[.,]\d+)?)(?!\s*(?:\d|[.,]\d|г(?:р|рамм[а-яё]*)?(?![а-яё])|мл))/i);
-    let q = unit === 'г' ? (g ? +g[1].replace(',', '.') : null) : n ? +n[1].replace(',', '.') : /(^|\s)дв[аеу](?![а-яё])/.test(low) ? 2 : /(^|\s)три(?![а-яё])/.test(low) ? 3 : 1;
-    if (q == null) { missing.push(part + ' (укажи граммы)'); continue; }
-    found.push({ m, q, factor: q / per });
-  }
-  if (!found.length) return toast('Нет подходящих шаблонов в Memory. Попробуй AI или базу продуктов.', 4000);
-  if (found.length === 1 && !missing.length) {
-    const { m, q } = found[0]; setBase({ name: m.name, unit: m.unit || 'порция', per: m.per || 1, k: m.k, p: m.p, f: m.f, c: m.c }, q);
-  } else {
-    const v = { k: 0, p: 0, f: 0, c: 0 }; for (const { m, factor } of found) for (const x of 'kpfc') v[x] += m[x] * factor;
-    v.name = found.map(({ m, q }) => m.name + (m.unit === 'г' ? ` ${q} г` : q !== 1 ? ` × ${q}` : '')).join(' + ');
-    meal.base = null; $('qtyBox').hidden = true; fill(v);
-  }
-  toast(missing.length ? 'Не нашёл: ' + missing.join(', ') + '. Добавь вручную.' : 'Посчитано по шаблонам. Проверь значения.', 4500);
-}
-
-// product database / memory picker
-let dbSrc = 'memory';
-document.querySelectorAll('#dbSeg button').forEach(b => b.addEventListener('click', () => {
-  dbSrc = b.dataset.src; document.querySelectorAll('#dbSeg button').forEach(x => x.classList.toggle('on', x === b));
-  $('dbQuery').placeholder = dbSrc === 'off' ? 'Название или штрихкод' : 'Поиск в твоих шаблонах';
-  renderDbResults();
-}));
-$('dbForm').addEventListener('submit', e => { e.preventDefault(); renderDbResults(); });
-$('dbQuery').addEventListener('input', () => { if (dbSrc === 'memory') renderDbResults(); });
-async function renderDbResults() {
-  const box = $('dbResults'), q = $('dbQuery').value.trim();
-  const show = list => {
-    box.replaceChildren(); box.hidden = false;
-    if (!list.length) { box.append(el('p', 'emptymsg', q ? 'Ничего не найдено' : 'Шаблонов пока нет')); return; }
-    for (const it of list.slice(0, 24)) {
-      const r = el('button', 'row'); r.type = 'button';
-      const n = el('div', 'rowmain'); n.append(el('b', '', it.name), el('small', '', [it.brand, `${fmt(it.k)} ккал · Б${fmt(it.p)} Ж${fmt(it.f)} У${fmt(it.c)} на ${it.per} ${it.unit}`].filter(Boolean).join(' · ')));
-      r.append(n, el('span', 'chev', '＋'));
-      r.addEventListener('click', () => pickFood(it));
-      box.append(r);
-    }
-  };
-  if (dbSrc === 'memory') {
-    const ql = q.toLowerCase();
-    return show(state.memory.filter(m => Number.isFinite(m.k) && (!ql || m.name.toLowerCase().includes(ql))).map(m => ({ ...m, unit: m.unit || 'порция', per: m.per || 1 })));
-  }
-  if (!q) { box.hidden = true; return; }
-  box.hidden = false; box.replaceChildren(el('p', 'emptymsg', 'Ищу в Open Food Facts…'));
-  meal.ctl?.abort(); meal.ctl = new AbortController();
-  try { show(await searchFoods(q, { signal: meal.ctl.signal })); }
-  catch (e) { if (e.name !== 'AbortError') box.replaceChildren(el('p', 'emptymsg', navigator.onLine ? (e.message || 'База недоступна') : 'Нет интернета')); }
-}
-function pickFood(it) {
-  const qty = it.unit === 'г' ? (it.serving || it.per) : 1;
-  setBase({ name: it.name + (it.brand ? ` (${it.brand})` : ''), unit: it.unit, per: it.per, k: it.k, p: it.p, f: it.f, c: it.c }, qty);
-  $('approx').checked = it.source === 'off' ? false : !!it.approx;
-  $('qty').focus({ preventScroll: true }); $('qty').select?.();
-  $('qtyBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
-}
-
-$('mealForm').addEventListener('submit', e => {
-  e.preventDefault();
-  const arr = state.days[selected] || [], old = arr.find(x => x.id === meal.editing);
-  const m = { id: meal.editing || uid(), name: $('name').value.trim(), description: $('description').value.trim(), approx: $('approx').checked, photo: meal.photo, icon: old?.icon || '🍽', t: old?.t || Date.now() };
-  for (const x of 'kpfc') m[x] = Number($(x).value);
-  if (!m.name || !'kpfc'.split('').every(x => Number.isFinite(m[x]) && m[x] >= 0)) return toast('Заполни название и КБЖУ');
-  if (meal.base) { m.base = meal.base; m.qty = Number($('qty').value); }
-  state.days[selected] = meal.editing ? arr.map(x => x.id === meal.editing ? m : x) : [...arr, m];
-  if ($('toMemory').checked) {
-    const b = meal.base && meal.base.unit === 'г' ? meal.base : { name: m.name, unit: 'порция', per: 1, k: m.k, p: m.p, f: m.f, c: m.c };
-    state.memory.push({ id: uid(), name: b.name, note: m.description, unit: b.unit, per: b.per, k: fmt(b.k), p: fmt(b.p), f: fmt(b.f), c: fmt(b.c) });
-  }
-  persist(); store.requestPersist(); renderTrack(); closeSheet($('mealSheet'));
-  toast(meal.editing ? 'Запись обновлена' : 'Добавлено: ' + Math.round(m.k) + ' ккал');
-});
-$('deleteMeal').addEventListener('click', () => {
-  if (!meal.editing || !confirm('Удалить запись?')) return;
-  state.days[selected] = (state.days[selected] || []).filter(x => x.id !== meal.editing);
-  if (!state.days[selected].length) delete state.days[selected];
-  persist(); renderTrack(); closeSheet($('mealSheet')); toast('Удалено');
-});
-$('mealSheet').addEventListener('close', () => { stopVoice(true); meal.ctl?.abort(); });
-document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-
-function applyJSON() {
+async function stopRecording(sendIt) {
+  const rec = comp.recorder; if (!rec) return; comp.recorder = null; clearInterval(comp.timer);
+  if (!sendIt) { rec.cancel(); setRecUI(false); return; }
+  $('recHint').textContent = 'Расшифровываю…'; $('micBtn').disabled = true;
   try {
-    const m = JSON.parse($('aiJson').value.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
-    if (typeof m.name !== 'string' || !m.name.trim() || !'kpfc'.split('').every(x => typeof m[x] === 'number' && m[x] >= 0)) throw 0;
-    setBase({ name: m.name, unit: 'порция', per: 1, k: m.k, p: m.p, f: m.f, c: m.c }, 1); toast('КБЖУ заполнены');
-  } catch { toast('Нужен JSON с name, k, p, f, c'); }
-}
-async function copyPrompt() {
-  const txt = ai.chatgptPrompt($('description').value.trim(), memoryRules());
-  try { await navigator.clipboard.writeText(txt); toast('Запрос скопирован'); } catch { window.prompt('Скопируй запрос для ChatGPT', txt); }
+    const blob = await rec.stop();
+    const { text } = await ai.transcribe(blob);
+    setRecUI(false);
+    if (!text) throw new Error('Не расслышал. Попробуй ещё раз');
+    sendFromComposer(text);
+  } catch (e) { setRecUI(false); toast(e.message, { ms: 4500 }); }
+  finally { $('micBtn').disabled = false; }
 }
 
-// ---------- generic form sheet ----------
-function formSheet(title, fields, onSubmit, extra) {
-  $('formTitle').textContent = title;
-  const f = $('genericForm'); f.replaceChildren();
-  for (const a of fields) {
-    const id = 'gf-' + a.name, l = el('label', 'f', a.label); l.htmlFor = id;
-    let v;
-    if (a.type === 'select') { v = el('select'); for (const o of a.options) { const op = el('option', '', o); op.value = o; v.append(op); } }
-    else { v = el(a.type === 'textarea' ? 'textarea' : 'input'); if (a.type !== 'textarea') v.type = a.type || 'text'; }
-    v.id = id; v.name = a.name; v.value = a.value ?? '';
-    if (a.required) v.required = true; if (a.min !== undefined) v.min = a.min; if (a.max !== undefined) v.max = a.max;
-    if (a.type === 'number') { v.step = a.step || 'any'; v.inputMode = 'decimal'; }
-    if (a.placeholder) v.placeholder = a.placeholder;
-    f.append(l, v);
+// ---------- COACH CHAT ----------
+function openChat() {
+  $('chat').hidden = false; document.body.classList.add('chatting'); $('dock').hidden = false;
+  renderChat();
+  if (location.hash !== '#chat') history.pushState(null, '', '#chat');
+}
+function closeChat(silent) {
+  if ($('chat').hidden) return;
+  $('chat').hidden = true; document.body.classList.remove('chatting');
+  if (!silent) { if (location.hash === '#chat') history.back(); else go('track', { push: false }); }
+}
+addEventListener('popstate', () => { if (!$('chat').hidden && location.hash !== '#chat') { $('chat').hidden = true; document.body.classList.remove('chatting'); renderTrack(); } });
+function renderChat() {
+  const box = $('msgs'); box.replaceChildren();
+  $('chatDay').textContent = selected === localDate() ? 'Сегодня' : asDate(selected).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  const s = sum(dayMeals()); $('chatSum').textContent = `${Math.round(s.k)} / ${state.goals.k} ккал · Б ${Math.round(s.p)} г`;
+  const list = state.chats[selected] || [];
+  if (!list.length) {
+    box.append(el('div', 'hint', 'Скинь фото еды или скажи голосом: «на завтрак омлет из трёх яиц и капучино, на обед нази горенг». Я разложу по приёмам, посчитаю и запишу в день.' +
+      (ai.aiReady() ? '' : '\n\nAI ещё не подключён — пока понимаю только «Мои блюда». Подключение в ⚙ → Тренер.')));
   }
-  const row = el('div', 'btnrow'); row.style.marginTop = '16px';
-  const b = el('button', 'btn primary', 'Сохранить'); b.type = 'submit'; row.append(b);
-  if (extra) { const d = el('button', 'btn danger', extra.label); d.type = 'button'; d.onclick = () => { if (extra.run() !== false) { persist(); renderPage(); closeSheet($('formSheet')); } }; row.append(d); }
-  f.append(row);
-  f.onsubmit = e => { e.preventDefault(); if (onSubmit(Object.fromEntries(new FormData(f))) === false) return; persist(); renderPage(); closeSheet($('formSheet')); };
-  openSheet($('formSheet'));
+  for (const m of list) box.append(bubble(m));
+  if (comp.busy) { const b = el('div', 'bub ai glass'); b.append(el('div', 'typing')); b.firstChild.append(el('i'), el('i'), el('i')); box.append(b); }
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
 }
-const confirmRemove = (key, id) => () => { if (!confirm('Удалить?')) return false; state[key] = state[key].filter(a => a.id !== id); };
+function bubble(m) {
+  const b = el('div', 'bub ' + (m.role === 'user' ? 'me' : 'ai glass'));
+  if (m.pics?.length) { const g = el('div', 'pics'); for (const p of m.pics) { const i = el('img'); i.src = p; i.alt = ''; g.append(i); } b.append(g); if (!m.text) b.classList.add('onlypic'); }
+  if (m.text) b.append(document.createTextNode(m.text));
+  if (m.role === 'ai') {
+    for (const o of m.ops || []) {
+      const live = dayMeals().find(x => x.id === o.id);
+      const c = btn('mcard' + (o.op === 'delete' || !live ? ' del' : ''));
+      const t = el('div'); t.append(el('b', '', (o.op === 'update' ? '✎ ' : o.op === 'delete' ? '✕ ' : '') + (live?.name || o.name)), el('small', '', MT[live?.meal || o.meal] || ''));
+      c.append(t, el('span', 'k', Math.round(live?.k ?? o.k ?? 0) + ' ккал'));
+      if (live) c.onclick = () => openMealEdit(live.id); c.disabled = !live; b.append(c);
+    }
+    if (m.ops?.length) { const s = sum(dayMeals()); b.append(el('div', 'daytot', `За день: ${Math.round(s.k)} из ${state.goals.k} ккал · белок ${Math.round(s.p)} из ${state.goals.p} г`)); }
+    const acts = el('div', 'bubacts');
+    if (undoMap.has(m.id) && !m.undone) acts.append(btn('link', 'Отменить', () => undoTurn(m)));
+    if (m.error) acts.append(btn('link', 'Повторить', () => retryLast()));
+    if (acts.children.length) b.append(acts);
+  }
+  return b;
+}
+function chatPush(m) { (state.chats[selected] ||= []).push({ id: uid(), t: Date.now(), ...m }); persist(); return state.chats[selected].at(-1); }
+async function send({ text, images }) {
+  const date = selected;
+  chatPush({ role: 'user', text, pics: images.map(i => i.thumb) });
+  comp.busy = true; openChat();
+  try {
+    let res;
+    if (ai.aiReady()) {
+      const hist = (state.chats[date] || []).slice(-7, -1).filter(x => x.text).map(x => ({ role: x.role, text: x.text }));
+      res = await ai.chat({
+        text, images: images.map(i => i.full), date, now: new Date().toLocaleString('ru-RU', { weekday: 'long', hour: '2-digit', minute: '2-digit' }),
+        diary: dayMeals(date).map(({ id, name, meal, k, p, f, c }) => ({ id, name, meal, k, p, f, c })),
+        dishes: state.memory.filter(d => Number.isFinite(d.k)).sort((a, b) => (b.uses || 0) - (a.uses || 0)).slice(0, 40).map(({ name, unit, per, k, p, f, c, note }) => ({ name, unit, per, k, p, f, c, note })),
+        rules: state.rules, history: hist, goals: state.goals,
+      });
+    } else res = localTurn(text, images);
+    const prev = structuredClone(state.days[date] || []);
+    const applied = applyOps(date, res.ops || [], images);
+    const msgObj = chatPush({ role: 'ai', text: res.reply || (applied.length ? 'Записал.' : 'Не понял, что записать.'), ops: applied });
+    if (applied.length) undoMap.set(msgObj.id, { date, prev });
+  } catch (e) {
+    chatPush({ role: 'ai', text: e.message || 'Ошибка', error: true });
+  } finally {
+    comp.busy = false; persist(); renderChat(); renderTrack();
+  }
+}
+function retryLast() {
+  const list = state.chats[selected] || []; const lastUser = [...list].reverse().find(x => x.role === 'user');
+  if (!lastUser) return;
+  state.chats[selected] = list.filter(x => !(x.role === 'ai' && x.error && x.t > lastUser.t));
+  state.chats[selected] = state.chats[selected].filter(x => x !== lastUser);
+  send({ text: lastUser.text, images: (lastUser.pics || []).map(p => ({ thumb: p, full: p })) });
+}
+function applyOps(date, ops, images) {
+  const out = []; let photoUsed = false;
+  const day = (state.days[date] ||= []);
+  const clean = m => { const o = {}; for (const x of 'kpfc') o[x] = fmt(Math.max(0, Number(m?.[x]) || 0)); return o; };
+  for (const op of ops) {
+    if (op.op === 'add' && op.meal) {
+      const m = op.meal, v = clean(m);
+      const entry = { id: uid(), t: Date.now(), name: String(m.name || 'Еда').slice(0, 120), meal: MT[m.meal] ? m.meal : store.mealTypeByTime(), ...v,
+        items: (m.items || []).slice(0, 20).map(it => ({ name: String(it.name).slice(0, 80), grams: it.grams ?? null, ...clean(it) })),
+        note: m.note || '', conf: m.confidence || 'medium', approx: m.confidence !== 'high', source: 'ai',
+        base: { name: String(m.name || 'Еда'), unit: 'порция', per: 1, ...v }, qty: 1 };
+      if (images.length && !photoUsed) { entry.photo = images[0].thumb; photoUsed = true; }
+      day.push(entry); out.push({ op: 'add', id: entry.id, name: entry.name, meal: entry.meal, k: entry.k });
+    } else if (op.op === 'update' && op.id && op.meal) {
+      const e = day.find(x => x.id === op.id); if (!e) continue;
+      const m = op.meal, v = clean(m);
+      Object.assign(e, v, { name: String(m.name || e.name).slice(0, 120), meal: MT[m.meal] ? m.meal : e.meal, note: m.note || e.note, conf: m.confidence || e.conf, approx: m.confidence !== 'high', base: { ...(e.base || {}), name: String(m.name || e.name), unit: 'порция', per: 1, ...v }, qty: 1 });
+      if (m.items?.length) e.items = m.items.slice(0, 20).map(it => ({ name: String(it.name).slice(0, 80), grams: it.grams ?? null, ...clean(it) }));
+      out.push({ op: 'update', id: e.id, name: e.name, meal: e.meal, k: e.k });
+    } else if (op.op === 'delete' && op.id) {
+      const i = day.findIndex(x => x.id === op.id); if (i < 0) continue;
+      const [e] = day.splice(i, 1);
+      out.push({ op: 'delete', id: e.id, name: e.name, meal: e.meal, k: e.k });
+    }
+  }
+  if (!state.days[date].length) delete state.days[date];
+  return out;
+}
+function undoTurn(m) {
+  const u = undoMap.get(m.id); if (!u) return;
+  state.days[u.date] = u.prev; if (!u.prev.length) delete state.days[u.date];
+  m.undone = true; undoMap.delete(m.id); m.text += '\n(отменено)';
+  persist(); renderChat(); renderTrack();
+}
+// Offline / no-AI turn: match the user's own dishes.
+function stem(s) { return s.toLowerCase().replace(/[^a-zа-яё0-9 ]/gi, ' ').split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, Math.max(4, w.length - 2))); }
+function localTurn(text, images) {
+  if (!text) return { reply: 'Чтобы считать по фото, нужен AI (⚙ → Тренер). Пока добавь через ＋ или напиши, что это, словами из «Моих блюд».', ops: [] };
+  const parts = text.split(/[,;\n+]|\sи\s/i).map(s => s.trim()).filter(Boolean);
+  const pool = state.memory.filter(m => Number.isFinite(m.k)); const ops = [], missing = [];
+  for (const part of parts) {
+    const low = part.toLowerCase(); const d = pool.find(x => stem(x.name).some(w => low.includes(w)));
+    if (!d) { missing.push(part); continue; }
+    const unit = d.unit || 'порция', per = d.per || 1;
+    const g = low.match(/(\d+(?:[.,]\d+)?)\s*(?:грамм[а-яё]*|гр?|мл)(?![а-яё])/i), n = low.match(/(?:^|\s|×|x|х)(\d+(?:[.,]\d+)?)(?!\s*(?:\d|[.,]\d|г(?:р|рамм[а-яё]*)?(?![а-яё])|мл))/i);
+    const q = unit === 'г' || unit === 'мл' ? (g ? num(g[1]) : d.lastQty ?? per) : n ? num(n[1]) : /(^|\s)дв[аеу](?![а-яё])/.test(low) ? 2 : /(^|\s)три(?![а-яё])/.test(low) ? 3 : 1;
+    const f = q / per; d.uses = (d.uses || 0) + 1; d.lastQty = q; d.lastUsed = Date.now();
+    ops.push({ op: 'add', id: null, meal: { name: d.name + (unit === 'г' || unit === 'мл' ? ` · ${fmt(q)} ${unit}` : q !== 1 ? ` × ${fmt(q)}` : ''), meal: store.mealTypeByTime(), items: [], k: d.k * f, p: d.p * f, f: d.f * f, c: d.c * f, confidence: 'high', note: '' } });
+  }
+  const reply = ops.length ? `Записал по твоим блюдам: ${ops.length}.` + (missing.length ? ` Не знаю: ${missing.join(', ')} — добавь через ＋ или подключи AI.` : '')
+    : `Не нашёл в «Моих блюдах»: ${missing.join(', ')}. Добавь через ＋ — или подключи AI в ⚙, и я буду понимать любую еду.`;
+  return { reply, ops };
+}
 
-// ---------- MEMORY ----------
-function renderMemory() {
-  const box = $('memoryList'); box.replaceChildren();
-  if (!state.memory.length) box.append(el('p', 'emptymsg', 'Память пуста. Добавь любимые блюда и правила.'));
-  for (const a of state.memory) {
-    const r = el('div', 'row');
-    const n = el('div', 'rowmain'); n.append(el('b', '', a.name));
-    n.append(el('small', '', Number.isFinite(a.k) ? `${fmt(a.k)} ккал · Б${fmt(a.p)} Ж${fmt(a.f)} У${fmt(a.c)} на ${a.per || 1} ${a.unit || 'порция'}` : 'Правило'));
-    if (a.note) n.append(el('small', '', a.note));
-    n.style.cursor = 'pointer'; n.onclick = () => openMemory(a.id);
-    r.append(n);
-    if (Number.isFinite(a.k)) { const add = el('button', 'btn tinted sm', '＋ В дневник'); add.type = 'button'; add.onclick = () => useMemory(a); r.append(add); }
+// ---------- MANUAL ADD (for those who know what they want) ----------
+let searchCtl = null, searchTimer = null;
+function openManual(prefill) {
+  sheet('Добавить', c => {
+    const row = el('div', 'srch'); const q = inp('search', prefill || '', { placeholder: 'Блюдо, продукт или штрихкод', enterKeyHint: 'search', autocomplete: 'off' });
+    row.append(q); c.append(row);
+    const res = el('div'); c.append(res);
+    const manual = btn('btn ghost block', 'Ввести КБЖУ вручную', () => manualForm(q.value)); manual.style.marginTop = '14px'; c.append(manual);
+    const draw = () => renderSearch(res, q.value.trim());
+    q.addEventListener('input', () => { clearTimeout(searchTimer); renderSearch(res, q.value.trim(), false); searchTimer = setTimeout(draw, 450); });
+    q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); draw(); } });
+    renderSearch(res, q.value.trim(), !!prefill);
+    setTimeout(() => q.focus({ preventScroll: true }), 250);
+  });
+}
+async function renderSearch(box, q, remote = true) {
+  box.replaceChildren();
+  const ql = q.toLowerCase();
+  const group = (title, list, toItem) => { if (!list.length) return; box.append(el('div', 'grp', title)); const card = el('div', 'card tight glass'); card.style.margin = '0'; for (const x of list) card.append(resultRow(toItem(x))); box.append(card); };
+  const dishes = state.memory.filter(d => Number.isFinite(d.k) && (!ql || d.name.toLowerCase().includes(ql))).sort((a, b) => (b.uses || 0) - (a.uses || 0)).slice(0, q ? 20 : 8);
+  group('Мои блюда', dishes, d => ({ ...d, kind: 'dish' }));
+  if (!q) {
+    const seen = new Set(), rec = [];
+    for (const d of Object.keys(state.days).sort().reverse().slice(0, 14)) for (const m of [...state.days[d]].reverse()) {
+      const key = (m.base?.name || m.name).toLowerCase(); if (seen.has(key) || m.dishId) continue; seen.add(key);
+      rec.push(m); if (rec.length >= 8) break;
+    }
+    group('Недавно', rec, m => ({ kind: 'recent', name: m.base?.name || m.name, unit: m.base?.unit || 'порция', per: m.base?.per || 1, ...(m.base || { k: m.k, p: m.p, f: m.f, c: m.c }), lastQty: m.qty }));
+    return;
+  }
+  if (!remote || q.length < 2) return;
+  const wait = el('p', 'emptymsg', 'Ищу в базе Open Food Facts…'); box.append(wait);
+  searchCtl?.abort(); searchCtl = new AbortController();
+  try {
+    const list = await searchFoods(q, { signal: searchCtl.signal }); wait.remove();
+    group('Open Food Facts', list.slice(0, 20), it => ({ ...it, kind: 'off' }));
+    if (!list.length && !dishes.length) box.append(el('p', 'emptymsg', 'Ничего не нашлось. Введи КБЖУ вручную или спроси тренера.'));
+  } catch (e) { if (e.name !== 'AbortError') wait.textContent = navigator.onLine ? 'База продуктов не ответила' : 'Нет интернета'; }
+}
+function resultRow(it) {
+  const r = el('button', 'row'); r.type = 'button';
+  const n = el('div', 'rowmain'); n.append(el('b', '', it.name), el('small', '', [it.brand, `${Math.round(it.k)} ккал · Б${fmt(it.p)} Ж${fmt(it.f)} У${fmt(it.c)} на ${it.per} ${it.unit}`, it.kind === 'dish' && it.uses ? `${it.uses} ${plural(it.uses, 'раз', 'раза', 'раз')}` : ''].filter(Boolean).join(' · ')));
+  r.append(n, el('span', 'chev', '›')); r.onclick = () => portionForm(it); return r;
+}
+function portionForm(it) {
+  sheet(it.name, c => {
+    const per = it.per || 1, unit = it.unit || 'порция', isW = unit === 'г' || unit === 'мл';
+    c.append(btn('link', '‹ Поиск', () => openManual()));
+    c.append(el('p', 'note', `${Math.round(it.k)} ккал · Б ${fmt(it.p)} · Ж ${fmt(it.f)} · У ${fmt(it.c)} на ${per} ${unit}` + (it.brand ? ` · ${it.brand}` : '')));
+    const q = inp('number', it.lastQty ?? (isW ? (it.serving || per) : 1), { min: 0, id: 'pqty' });
+    const qrow = el('div', 'qty'); qrow.append(q, el('span', 'unit', isW ? unit : unit === 'порция' ? 'порц.' : unit));
+    c.append(field(isW ? 'Сколько, ' + unit : 'Сколько', qrow));
+    const presets = isW ? [...new Set([50, 100, 150, 200, 250, it.serving].filter(Boolean))] : [0.5, 1, 1.5, 2, 3];
+    const qc = el('div', 'qchips'); for (const v of presets) qc.append(btn('', String(v), () => { q.value = v; upd(); })); c.append(qc);
+    const pv = el('div', 'preview4'); c.append(pv);
+    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), store.mealTypeByTime()); mt.style.marginTop = '4px'; c.append(mt);
+    let save = null;
+    if (it.kind !== 'dish') { const l = el('label', 'check'); save = inp('checkbox'); l.append(save, ' Сохранить в «Мои блюда»'); c.append(l); }
+    const upd = () => { const f = num(q.value) / per; pv.replaceChildren(); for (const [x, n] of [['k', 'ккал'], ['p', 'белки'], ['f', 'жиры'], ['c', 'углев.']]) { const d = el('div'); d.append(el('b', '', String(x === 'k' ? Math.round(it[x] * f) : fmt(it[x] * f))), el('small', '', n)); pv.append(d); } };
+    q.addEventListener('input', upd); upd();
+    const add = btn('btn primary block', 'Добавить', () => {
+      const qty = num(q.value); if (!qty) return toast('Укажи количество');
+      let dish = it.kind === 'dish' ? state.memory.find(d => d.id === it.id) : null;
+      if (!dish && save?.checked) { dish = { id: uid(), name: it.name + (it.brand ? ` (${it.brand})` : ''), unit, per, k: it.k, p: it.p, f: it.f, c: it.c, note: '', uses: 0 }; state.memory.push(dish); }
+      if (dish) addFromDish(dish, qty, mt.value);
+      else { const f = qty / per; addMeal({ name: it.name + (it.brand ? ` (${it.brand})` : '') + (isW ? ` · ${fmt(qty)} ${unit}` : qty !== 1 ? ` × ${fmt(qty)}` : ''), meal: mt.value, k: it.k * f, p: it.p * f, f: it.f * f, c: it.c * f, approx: false, source: it.kind === 'off' ? 'off' : 'manual', base: { name: it.name, unit, per, k: it.k, p: it.p, f: it.f, c: it.c }, qty }); }
+      closeSheet(); toast('Добавлено');
+    });
+    add.style.marginTop = '14px'; c.append(add);
+  });
+}
+function manualForm(name = '') {
+  sheet('Вручную', c => {
+    c.append(btn('link', '‹ Поиск', () => openManual()));
+    const n = inp('text', name, { placeholder: 'Название', id: 'mn' }); c.append(field('Название', n));
+    const g = el('div', 'grid4'); const ins = {};
+    for (const [x, l] of [['k', 'Ккал'], ['p', 'Белки'], ['f', 'Жиры'], ['c', 'Углев.']]) { ins[x] = inp('number', '', { min: 0, id: 'm' + x }); g.append(field(l, ins[x])); }
+    c.append(g);
+    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), store.mealTypeByTime()); mt.style.marginTop = '12px'; c.append(mt);
+    const l = el('label', 'check'); const save = inp('checkbox'); l.append(save, ' Сохранить в «Мои блюда»'); c.append(l);
+    c.append(btn('btn primary block', 'Добавить', () => {
+      if (!n.value.trim() || ins.k.value === '') return toast('Нужны название и калории');
+      const v = {}; for (const x of 'kpfc') v[x] = num(ins[x].value);
+      if (save.checked) { const d = { id: uid(), name: n.value.trim(), unit: 'порция', per: 1, ...v, note: '', uses: 0 }; state.memory.push(d); addFromDish(d, 1, mt.value); }
+      else addMeal({ name: n.value.trim(), meal: mt.value, ...v, approx: false, source: 'manual', base: { name: n.value.trim(), unit: 'порция', per: 1, ...v }, qty: 1 });
+      closeSheet(); toast('Добавлено');
+    }));
+    setTimeout(() => n.focus({ preventScroll: true }), 250);
+  });
+}
+
+// ---------- EDIT A MEAL ----------
+function openMealEdit(id) {
+  const m = dayMeals().find(x => x.id === id); if (!m) return;
+  sheet('Запись', c => {
+    if (m.photo) { const im = el('img', 'preview'); im.src = m.photo; im.alt = ''; c.append(im); }
+    const n = inp('text', m.name, { id: 'en' }); c.append(field('Название', n));
+    const ins = {}; let q = null;
+    if (m.base && (m.base.per || 1)) {
+      const b = m.base, isW = b.unit === 'г' || b.unit === 'мл';
+      q = inp('number', m.qty ?? b.per, { min: 0, id: 'eq' }); const r = el('div', 'qty'); r.append(q, el('span', 'unit', isW ? b.unit : 'порц.'));
+      c.append(field(isW ? `Вес (КБЖУ на ${b.per} ${b.unit})` : 'Порции', r));
+      q.addEventListener('input', () => { const f = num(q.value) / (b.per || 1); for (const x of 'kpfc') ins[x].value = fmt(b[x] * f); });
+    }
+    const g = el('div', 'grid4');
+    for (const [x, l] of [['k', 'Ккал'], ['p', 'Белки'], ['f', 'Жиры'], ['c', 'Углев.']]) { ins[x] = inp('number', fmt(m[x]), { min: 0, id: 'e' + x }); g.append(field(l, ins[x])); }
+    c.append(g);
+    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), m.meal || 'snack'); mt.style.marginTop = '12px'; c.append(mt);
+    if (m.items?.length) {
+      const p = el('div', 'panel glass'); p.append(el('b', '', 'Из чего состоит' + (m.conf ? ` · уверенность ${({ high: 'высокая', medium: 'средняя', low: 'низкая' })[m.conf] || m.conf}` : '')));
+      const ul = el('ul', 'result'); for (const it of m.items) { const li = el('li'); li.append(el('span', '', it.name + (it.grams ? ` · ${fmt(it.grams)} г` : '')), el('span', 'small', Math.round(it.k) + ' ккал')); ul.append(li); }
+      p.append(ul); if (m.note) p.append(el('p', 'note', m.note)); c.append(p);
+    }
+    const row = el('div', 'btnrow'); row.style.marginTop = '14px';
+    row.append(btn('btn primary', 'Сохранить', () => {
+      m.name = n.value.trim() || m.name; m.meal = mt.value; for (const x of 'kpfc') m[x] = num(ins[x].value);
+      if (q && m.base) m.qty = num(q.value);
+      persist(); closeSheet(); renderPage(); if (!$('chat').hidden) renderChat(); toast('Сохранено');
+    }));
+    row.append(btn('btn danger', 'Удалить', () => { closeSheet(); const snap = { ...m }; removeMeal(m.id); if (!$('chat').hidden) renderChat(); toast('Удалено', { action: 'Вернуть', fn: () => { state.days[selected] = [...dayMeals(), snap]; persist(); renderPage(); } }); }));
+    c.append(row);
+    if (!m.dishId) c.append(btn('btn ghost block', '★ Сохранить в «Мои блюда»', () => {
+      const b = m.base || { unit: 'порция', per: 1, k: m.k, p: m.p, f: m.f, c: m.c };
+      const d = { id: uid(), name: (b.name || m.name).replace(/ · .*$/, ''), unit: b.unit, per: b.per, k: fmt(b.k), p: fmt(b.p), f: fmt(b.f), c: fmt(b.c), note: '', uses: 1, lastQty: m.qty ?? b.per };
+      state.memory.push(d); m.dishId = d.id; persist(); closeSheet(); toast('Теперь это в «Моих блюдах»');
+    }));
+    c.lastChild.style.marginTop = '8px';
+  });
+}
+
+// ---------- MY DISHES ----------
+function renderDishes() {
+  $('rules').value = state.rules || '';
+  const sb = $('dishSuggest'); sb.replaceChildren();
+  const names = new Map(), since = shift(localDate(), -30), have = new Set(state.memory.map(d => d.name.toLowerCase()));
+  for (const [d, arr] of Object.entries(state.days)) if (d >= since) for (const m of arr) {
+    if (m.dishId) continue; const key = (m.base?.name || m.name).replace(/ · .*$| × .*$/, '').trim(); if (have.has(key.toLowerCase())) continue;
+    const e = names.get(key.toLowerCase()) || { name: key, n: 0, m }; e.n++; e.m = m; names.set(key.toLowerCase(), e);
+  }
+  const sug = [...names.values()].filter(x => x.n >= 3).sort((a, b) => b.n - a.n).slice(0, 5);
+  if (sug.length) {
+    const card = el('div', 'card glass'); card.append(el('div', 'eyebrow', 'Ешь часто — сохранить?'));
+    for (const s of sug) {
+      const r = el('div', 'row'); const t = el('div', 'rowmain'); t.append(el('b', '', s.name), el('small', '', `${s.n} ${plural(s.n, 'раз', 'раза', 'раз')} за месяц`));
+      r.append(t, btn('btn tinted sm', 'Сохранить', () => {
+        const b = s.m.base || { unit: 'порция', per: 1, k: s.m.k, p: s.m.p, f: s.m.f, c: s.m.c };
+        state.memory.push({ id: uid(), name: s.name, unit: b.unit, per: b.per, k: fmt(b.k), p: fmt(b.p), f: fmt(b.f), c: fmt(b.c), note: '', uses: s.n }); persist(); renderDishes();
+      })); card.append(r);
+    }
+    sb.append(card);
+  }
+  const box = $('dishList'); box.replaceChildren();
+  const list = [...state.memory].sort((a, b) => (b.uses || 0) - (a.uses || 0) || a.name.localeCompare(b.name));
+  if (!list.length) box.append(el('p', 'emptymsg', 'Пока пусто. Сохраняй блюда кнопкой ★ в любой записи или нажми ＋.'));
+  for (const d of list) {
+    const r = el('div', 'row'); const t = el('div', 'rowmain');
+    t.append(el('b', '', d.name), el('small', '', Number.isFinite(d.k) ? `${Math.round(d.k)} ккал · Б${fmt(d.p)} Ж${fmt(d.f)} У${fmt(d.c)} · на ${d.per} ${d.unit}${d.uses ? ` · ${d.uses} ${plural(d.uses, 'раз', 'раза', 'раз')}` : ''}` : 'без КБЖУ'));
+    t.style.cursor = 'pointer'; t.onclick = () => openDish(d.id); r.append(t);
+    if (Number.isFinite(d.k)) r.append(btn('btn tinted sm', '＋', () => portionForm({ ...d, kind: 'dish' })));
     box.append(r);
   }
 }
-function openMemory(id) {
-  const m = state.memory.find(a => a.id === id) || {};
-  formSheet(id ? 'Шаблон' : 'Новая запись памяти', [
-    { name: 'name', label: 'Название', required: true, value: m.name },
-    { name: 'note', label: 'Правило или состав (учитывается AI)', type: 'textarea', value: m.note, placeholder: 'Например: грудку взвешиваю сырой' },
-    { name: 'unit', label: 'Единица', type: 'select', options: ['порция', 'г', 'шт', 'мл'], value: m.unit || 'порция' },
-    { name: 'per', label: 'КБЖУ указаны на (кол-во единиц)', type: 'number', min: 0.01, value: m.per ?? 1 },
-    ...'kpfc'.split('').map((x, i) => ({ name: x, label: ['Ккал', 'Белки, г', 'Жиры, г', 'Углеводы, г'][i] + ' (необязательно)', type: 'number', min: 0, value: m[x] })),
-  ], v => {
-    const a = { id: id || uid(), name: v.name.trim(), note: v.note.trim(), unit: v.unit, per: Number(v.per) || 1 };
-    if ('kpfc'.split('').every(x => v[x] !== '')) for (const x of 'kpfc') a[x] = Number(v[x]);
-    const i = state.memory.findIndex(x => x.id === a.id);
-    if (i >= 0) state.memory[i] = a; else state.memory.push(a);
-  }, id ? { label: 'Удалить', run: confirmRemove('memory', id) } : null);
-}
-function useMemory(m) {
-  selected = localDate();
-  go('track');
-  openMeal('db');
-  setBase({ name: m.name, unit: m.unit || 'порция', per: m.per || 1, k: m.k, p: m.p, f: m.f, c: m.c }, m.per || 1);
-  $('description').value = m.note || '';
+$('rules').addEventListener('input', e => { state.rules = e.target.value; persist(); });
+function openDish(id) {
+  const d = state.memory.find(x => x.id === id) || {};
+  sheet(id ? 'Блюдо' : 'Новое блюдо', c => {
+    const n = inp('text', d.name || '', { id: 'dn', placeholder: 'Например: Боул с курицей из Kynd' }); c.append(field('Название', n));
+    const unit = seg([['порция', 'Порция'], ['шт', 'Штука'], ['г', 'Граммы'], ['мл', 'Мл']], d.unit || 'порция', v => { per.value = v === 'г' || v === 'мл' ? 100 : 1; perL.textContent = `КБЖУ на (${v})`; });
+    unit.style.marginTop = '12px'; c.append(unit);
+    const per = inp('number', d.per ?? 1, { min: 0.01, id: 'dp' }); const perL = el('label', 'f', `КБЖУ на (${d.unit || 'порция'})`); perL.htmlFor = 'dp'; c.append(perL, per);
+    const g = el('div', 'grid4'); const ins = {};
+    for (const [x, l] of [['k', 'Ккал'], ['p', 'Белки'], ['f', 'Жиры'], ['c', 'Углев.']]) { ins[x] = inp('number', d[x] ?? '', { min: 0, id: 'd' + x }); g.append(field(l, ins[x])); }
+    c.append(g);
+    const note = el('textarea'); note.id = 'dnote'; note.value = d.note || ''; note.placeholder = 'Состав или как готовлю (тренер учтёт)'; c.append(field('Заметка', note));
+    const row = el('div', 'btnrow'); row.style.marginTop = '14px';
+    row.append(btn('btn primary', 'Сохранить', () => {
+      if (!n.value.trim()) return toast('Нужно название');
+      const o = { ...d, id: d.id || uid(), name: n.value.trim(), unit: unit.value, per: num(per.value) || 1, note: note.value.trim(), uses: d.uses || 0 };
+      for (const x of 'kpfc') { if (ins[x].value === '') delete o[x]; else o[x] = num(ins[x].value); }
+      const i = state.memory.findIndex(x => x.id === o.id); if (i >= 0) state.memory[i] = o; else state.memory.push(o);
+      persist(); closeSheet(); renderDishes();
+    }));
+    if (id) row.append(btn('btn danger', 'Удалить', () => { if (!confirm('Удалить блюдо?')) return; state.memory = state.memory.filter(x => x.id !== id); persist(); closeSheet(); renderDishes(); }));
+    c.append(row);
+  });
 }
 
 // ---------- LAB ----------
+function labStats(l) {
+  const end = shift(l.start, l.duration - 1), today = localDate();
+  const logs = Object.entries(l.logs || {}).filter(([d]) => d >= l.start && d <= end).sort(([a], [b]) => a.localeCompare(b));
+  const day = today < l.start ? 0 : Math.min(l.duration, Math.floor((asDate(today) - asDate(l.start)) / 864e5) + 1);
+  const metrics = l.metrics.map(m => {
+    const vals = logs.map(([d, v]) => v.scores?.[m.name]).filter(Number.isFinite);
+    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    return { ...m, vals, avg, delta: avg !== null && m.baseline != null ? avg - m.baseline : null };
+  });
+  return { end, logs, day, metrics, done: today > end, planned: today < l.start, adherence: logs.length ? logs.filter(([, v]) => v.adherence === 'да').length / logs.length : null };
+}
+function sparkSVG(vals) {
+  const w = 300, h = 24; const s = el('div', 'spark'); if (vals.length < 2) return s;
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * w},${h - 2 - (v / 10) * (h - 4)}`).join(' ');
+  s.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" width="100%" height="24"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  return s;
+}
 function renderLab() {
-  const l = $('labList'); l.replaceChildren();
+  const box = $('labList'); box.replaceChildren();
   if (!state.lab.length) {
-    const r = el('div', 'card glass');
-    r.append(el('b', '', 'Начни с одного изменения'), el('p', 'note', 'Например, 14 дней без вечернего кофе и ежедневная оценка сна. Не меняй несколько привычек одновременно.'));
-    const b = el('button', 'btn primary block', 'Создать эксперимент'); b.type = 'button'; b.onclick = () => openLab(); r.append(b); l.append(r);
+    const c = el('div', 'card glass');
+    c.append(el('b', '', 'Например: вылезают прыщи — от молочки или нет?'), el('p', 'note', '10 дней без молочки. Каждый вечер двигаешь ползунки «кожа», «сон», «энергия». В конце видно, стало ли лучше, чем до эксперимента.'));
+    c.append(btn('btn primary block', 'Начать эксперимент', () => openLabForm()));
+    box.append(c); return;
   }
-  const today = localDate();
-  for (const a of state.lab) {
-    const r = el('div', 'card glass'), end = shift(a.start, a.duration - 1);
-    const logs = Object.entries(a.logs || {}).filter(([d]) => d >= a.start && d <= end).sort();
-    const n = logs.length, avg = n ? logs.reduce((s, [, v]) => s + v.score, 0) / n : null;
-    const status = today > end ? 'Завершён' : today < a.start ? 'Запланирован' : `День ${Math.floor((asDate(today) - asDate(a.start)) / 864e5) + 1} из ${a.duration}`;
-    r.append(el('span', 'tag', status), el('h2', '', a.name));
-    r.lastChild.style.cssText = 'margin:10px 0 2px;font-size:20px;letter-spacing:-.5px';
-    r.append(el('p', 'note', `${a.metric} · ${a.start.split('-').reverse().join('.')} — ${end.split('-').reverse().join('.')} · ${n}/${a.duration} отметок`));
-    const bar = el('div', 'progress'), fill = el('i'); fill.style.width = Math.min(100, n / a.duration * 100) + '%'; bar.append(fill); r.append(bar);
-    const met = el('div', 'metrics');
-    for (const [k, v] of [['До', a.baseline ?? '—'], ['Среднее', avg === null ? '—' : fmt(avg)], ['Изменение', avg !== null && a.baseline != null ? (avg - a.baseline > 0 ? '+' : '') + fmt(avg - a.baseline) : '—'], ['Соблюдение', n ? Math.round(logs.filter(([, v]) => v.adherence === 'да').length / n * 100) + '%' : '—']]) {
-      const q = el('div', 'metric glass'); q.append(el('small', '', k), el('b', '', String(v))); met.append(q);
+  for (const l of [...state.lab].reverse()) {
+    const s = labStats(l), c = el('div', 'card glass');
+    c.append(el('span', 'tag', s.planned ? 'Начнётся ' + asDate(l.start).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : s.done ? 'Завершён' : `День ${s.day} из ${l.duration}`));
+    const h = el('h2', '', l.name); h.style.cssText = 'margin:10px 0 2px;font-size:21px;letter-spacing:-.5px'; c.append(h);
+    c.append(el('p', 'note', `${s.logs.length} ${plural(s.logs.length, 'отметка', 'отметки', 'отметок')}${s.adherence !== null ? ` · соблюдал ${Math.round(s.adherence * 100)}%` : ''}`));
+    const pr = el('div', 'progress'), fi = el('i'); fi.style.width = Math.min(100, s.day / l.duration * 100) + '%'; pr.append(fi); c.append(pr);
+    for (const m of s.metrics) {
+      const r = el('div', 'mrow'); r.append(el('b', '', m.name));
+      const v = el('div', 'val');
+      if (m.avg === null) v.append(el('small', '', m.baseline != null ? `до: ${m.baseline}` : '—'));
+      else {
+        v.append(el('small', '', m.baseline != null ? `${m.baseline} → ` : 'в среднем '), document.createTextNode(fmt(m.avg)));
+        if (m.delta !== null) { const d = el('small', m.delta >= 0.5 ? 'up' : m.delta <= -0.5 ? 'down' : '', `  ${m.delta > 0 ? '+' : ''}${fmt(m.delta)}`); d.style.fontWeight = '700'; v.append(d); }
+      }
+      r.append(v, sparkSVG(m.vals)); c.append(r);
     }
-    r.append(met);
-    if (n) { const sp = el('div', 'spark'); for (const [d, v] of logs) { const i = el('i'); i.style.height = Math.max(8, v.score * 10) + '%'; i.title = d + ': ' + v.score; sp.append(i); } r.append(sp); }
-    if (a.note) r.append(el('p', 'note', a.note));
-    const last = Object.entries(a.logs || {}).sort().reverse().slice(0, 3);
-    for (const [d, v] of last) { const row = el('div', 'entry'); row.append(el('b', '', `${d.split('-').reverse().join('.')} · ${v.score}/10 · ${v.adherence}`)); if (v.note) row.append(el('p', '', v.note)); row.style.cursor = 'pointer'; row.onclick = () => logLab(a.id, d); r.append(row); }
+    const ver = labVerdict(l, s); if (ver) c.append(el('div', 'verdict', ver));
     const acts = el('div', 'btnrow'); acts.style.marginTop = '12px';
-    const b1 = el('button', 'btn primary', 'Отметить день'); b1.type = 'button'; b1.onclick = () => logLab(a.id);
-    const b2 = el('button', 'btn ghost', 'Изменить'); b2.type = 'button'; b2.onclick = () => openLab(a.id);
-    acts.append(b1, b2); r.append(acts); l.append(r);
+    if (!s.planned && !s.done) acts.append(btn('btn primary', l.logs[localDate()] ? 'Изменить отметку' : 'Отметить сегодня', () => openCheckin(l.id)));
+    else if (s.done) acts.append(btn('btn ghost', 'Добавить отметку', () => openCheckin(l.id, s.end)));
+    acts.append(btn('btn ghost', 'Настроить', () => openLabForm(l.id)));
+    c.append(acts); box.append(c);
   }
-  if (state.lab.length) { const b = el('button', 'btn tinted block', '＋ Новый эксперимент'); b.type = 'button'; b.onclick = () => openLab(); l.append(b); }
+  const b = btn('btn tinted block', '＋ Новый эксперимент', () => openLabForm()); box.append(b);
 }
-function openLab(id) {
-  const a = state.lab.find(x => x.id === id) || {};
-  formSheet(id ? 'Эксперимент' : 'Новый эксперимент', [
-    { name: 'name', label: 'Что меняю', required: true, value: a.name, placeholder: 'Без кофе после 14:00' },
-    { name: 'metric', label: 'Что оцениваю 0–10 (10 — лучше)', required: true, value: a.metric, placeholder: 'Качество сна' },
-    { name: 'start', label: 'Дата начала', type: 'date', required: true, value: a.start || localDate() },
-    { name: 'duration', label: 'Длительность, дней', type: 'number', min: 1, max: 365, step: 1, required: true, value: a.duration || 14 },
-    { name: 'baseline', label: 'Оценка до начала (0–10)', type: 'number', min: 0, max: 10, value: a.baseline },
-    { name: 'note', label: 'Что оставляю неизменным', type: 'textarea', value: a.note },
-  ], v => {
-    const b = { ...a, id: id || uid(), name: v.name.trim(), metric: v.metric.trim(), start: v.start, duration: Math.max(1, Math.round(Number(v.duration))), baseline: v.baseline === '' ? null : Number(v.baseline), note: v.note, logs: a.logs || {} };
-    const i = state.lab.findIndex(x => x.id === b.id); if (i >= 0) state.lab[i] = b; else state.lab.push(b);
-  }, id ? { label: 'Удалить', run: confirmRemove('lab', id) } : null);
+function labVerdict(l, s) {
+  if (s.logs.length < 3) return s.planned ? '' : 'Нужно минимум 3 отметки, чтобы увидеть разницу.';
+  const parts = s.metrics.filter(m => m.delta !== null).map(m => {
+    const a = Math.abs(m.delta), dir = m.delta > 0 ? 'лучше' : 'хуже';
+    return a >= 1.5 ? `${m.name}: заметно ${dir} (${m.delta > 0 ? '+' : ''}${fmt(m.delta)})` : a >= 0.5 ? `${m.name}: немного ${dir}` : `${m.name}: без изменений`;
+  });
+  if (!parts.length) return 'Нет исходной оценки «до» — сравнивать не с чем. Её можно добавить в «Настроить».';
+  let t = parts.join('. ') + '.';
+  if (s.done) t += ' Проверка: верни продукт на 5–7 дней и посмотри, откатится ли. Это наблюдение, а не доказательство причины.';
+  return t;
 }
-function logLab(id, date) {
-  const a = state.lab.find(x => x.id === id); if (!a) return;
-  const d = date || localDate(), old = a.logs[d] || {};
-  formSheet('Отметка · ' + a.name, [
-    { name: 'date', label: 'Дата', type: 'date', required: true, value: d },
-    { name: 'score', label: a.metric + ' (0–10)', type: 'number', min: 0, max: 10, step: 1, required: true, value: old.score },
-    { name: 'adherence', label: 'Следовал плану?', type: 'select', options: ['да', 'частично', 'нет'], value: old.adherence || 'да' },
-    { name: 'note', label: 'Заметки', type: 'textarea', value: old.note },
-  ], v => { if (v.date !== d) delete a.logs[d]; a.logs[v.date] = { score: Number(v.score), adherence: v.adherence, note: v.note }; },
-  date ? { label: 'Удалить', run: () => { delete a.logs[d]; } } : null);
+function sliderEl(name, value, { hint = true } = {}) {
+  const w = el('div', 'slider' + (value == null ? ' unset' : ''));
+  const top = el('div', 'top'); const val = el('span', value == null ? 'unset' : '', value == null ? 'сдвинь' : String(value));
+  top.append(el('b', '', name), val);
+  const r = inp('range', value ?? 5, { min: 0, max: 10, step: 1 }); r.setAttribute('aria-label', name);
+  r.addEventListener('input', () => { w.classList.remove('unset'); val.className = ''; val.textContent = r.value; w.value = Number(r.value); });
+  w.value = value; w.append(top, r);
+  if (hint) { const e = el('div', 'ends'); e.append(el('span', '', '0 · плохо'), el('span', '', 'отлично · 10')); w.append(e); }
+  return w;
+}
+function openLabForm(id) {
+  const l = state.lab.find(x => x.id === id);
+  sheet(l ? 'Эксперимент' : 'Новый эксперимент', c => {
+    const name = inp('text', l?.name || '', { id: 'ln', placeholder: 'Без молочки' });
+    c.append(field('Что меняешь?', name));
+    const pick = new Set(); c.append(chips(LAB_CHANGES, pick, { multi: false, onChange: () => { name.value = [...pick][0]; } }));
+    const mset = new Set(l ? l.metrics.map(m => m.name) : ['Кожа', 'Энергия']);
+    const ml = el('label', 'f', 'Что отслеживаешь? (можно несколько)'); ml.style.marginTop = '16px'; c.append(ml);
+    const allM = [...new Set([...LAB_METRICS, ...mset])];
+    const mchips = el('div'); c.append(mchips);
+    const custom = el('div', 'srch'); const ci = inp('text', '', { placeholder: 'Своё: например «Головная боль»' }); custom.append(ci, btn('btn tinted sm', 'Добавить', () => { const v = ci.value.trim(); if (!v) return; allM.push(v); mset.add(v); ci.value = ''; drawM(); drawB(); })); custom.style.marginTop = '8px'; c.append(custom);
+    const drawM = () => { mchips.replaceChildren(chips(allM, mset, { onChange: drawB })); };
+    const dl = el('label', 'f', 'Сколько дней?'); dl.style.marginTop = '16px'; c.append(dl);
+    const dur = new Set([String(l?.duration || 10)]); const dc = chips(['7', '10', '14', '21', '30'], dur, { multi: false }); c.append(dc);
+    const start = inp('date', l?.start || localDate(), { id: 'ls' }); c.append(field('Начало', start));
+    const bl = el('div', 'panel glass'); c.append(bl);
+    const baseVals = Object.fromEntries((l?.metrics || []).map(m => [m.name, m.baseline]));
+    const drawB = () => {
+      bl.replaceChildren(el('b', '', 'Как обычно сейчас, до эксперимента?'), el('p', 'note', 'С этим будем сравнивать. Оцени по ощущениям последних дней: 0 — плохо, 10 — отлично.'));
+      for (const m of allM.filter(x => mset.has(x))) { const s = sliderEl(m, baseVals[m] ?? null, { hint: false }); s.querySelector('input').addEventListener('input', e => { baseVals[m] = Number(e.target.value); }); bl.append(s); }
+    };
+    drawM(); drawB();
+    const note = el('textarea'); note.id = 'lnote'; note.value = l?.note || ''; note.placeholder = 'Например: молочка = молоко, сыр, йогурт, сливки в кофе'; c.append(field('Заметка (необязательно)', note));
+    const row = el('div', 'btnrow'); row.style.marginTop = '14px';
+    row.append(btn('btn primary', l ? 'Сохранить' : 'Начать', () => {
+      if (!name.value.trim()) return toast('Напиши, что меняешь');
+      if (!mset.size) return toast('Выбери хотя бы один показатель');
+      const o = { ...(l || {}), id: l?.id || uid(), name: name.value.trim(), start: start.value || localDate(), duration: Number([...dur][0]) || 10, note: note.value.trim(), logs: l?.logs || {},
+        metrics: allM.filter(x => mset.has(x)).map(n => ({ name: n, baseline: Number.isFinite(baseVals[n]) ? baseVals[n] : null })) };
+      const i = state.lab.findIndex(x => x.id === o.id); if (i >= 0) state.lab[i] = o; else state.lab.push(o);
+      persist(); closeSheet(); renderLab(); toast(l ? 'Сохранено' : 'Эксперимент начат. Отмечай день вечером');
+    }));
+    if (l) row.append(btn('btn danger', 'Удалить', () => { if (!confirm('Удалить эксперимент со всеми отметками?')) return; state.lab = state.lab.filter(x => x.id !== l.id); persist(); closeSheet(); renderLab(); }));
+    c.append(row);
+  });
+}
+function openCheckin(id, dateArg) {
+  const l = state.lab.find(x => x.id === id); if (!l) return;
+  let date = dateArg || localDate();
+  sheet(l.name, c => {
+    const dsel = seg([[localDate(), 'Сегодня'], [shift(localDate(), -1), 'Вчера']], date, v => { date = v; draw(); });
+    c.append(dsel);
+    const body = el('div'); c.append(body);
+    const draw = () => {
+      body.replaceChildren();
+      const old = l.logs[date] || {}, prevDay = Object.entries(l.logs).filter(([d]) => d < date).sort().at(-1)?.[1];
+      const sl = l.metrics.map(m => { const s = sliderEl(m.name, old.scores?.[m.name] ?? prevDay?.scores?.[m.name] ?? m.baseline ?? 5); body.append(s); return [m.name, s]; });
+      const al = el('label', 'f', 'Соблюдал план?'); al.style.marginTop = '14px'; body.append(al);
+      const adh = seg([['да', 'Да'], ['частично', 'Частично'], ['нет', 'Нет']], old.adherence || 'да'); body.append(adh);
+      const note = inp('text', old.note || '', { placeholder: 'Заметка, если хочется' }); note.style.marginTop = '10px'; body.append(note);
+      const row = el('div', 'btnrow'); row.style.marginTop = '14px';
+      row.append(btn('btn primary', 'Готово', () => {
+        l.logs[date] = { scores: Object.fromEntries(sl.map(([n, s]) => [n, Number(s.querySelector('input').value)])), adherence: adh.value, note: note.value.trim() };
+        persist(); closeSheet(); renderPage(); toast('Отмечено');
+      }));
+      if (l.logs[date]) row.append(btn('btn ghost', 'Удалить отметку', () => { delete l.logs[date]; persist(); closeSheet(); renderPage(); }));
+      body.append(row);
+    };
+    draw();
+  });
 }
 
 // ---------- ECONOMICS ----------
@@ -458,62 +718,62 @@ function renderEco() {
   const today = localDate(), month = today.slice(0, 7);
   const monthCosts = state.costs.filter(a => a.date.startsWith(month));
   const total = monthCosts.reduce((s, a) => s + a.amount, 0), daily = state.costs.filter(a => a.date === today).reduce((s, a) => s + a.amount, 0);
-  const dayN = Number(today.slice(8));
   const box = $('costSummary'); box.replaceChildren();
-  box.append(el('div', 'eyebrow', asDate(today).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) + ' · IDR'), el('div', 'bigmetric', money(total)));
-  const sub = el('div', 'chips'); sub.append(el('span', 'pill', 'Сегодня ' + money(daily)), el('span', 'pill', 'В среднем ' + money(total / dayN) + '/день'));
+  box.append(el('div', 'eyebrow', asDate(today).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })), el('div', 'bigmetric', money(total)));
+  const sub = el('div', 'chips'); sub.append(el('span', 'pill', 'Сегодня ' + money(daily)), el('span', 'pill', 'В среднем ' + money(total / Number(today.slice(8))) + '/день'));
   const kcalMonth = Object.entries(state.days).filter(([d]) => d.startsWith(month)).reduce((s, [, arr]) => s + sum(arr).k, 0);
   if (kcalMonth && total) sub.append(el('span', 'pill accent', money(total / kcalMonth * 1000) + ' / 1000 ккал'));
   box.append(sub);
   const cats = {}; for (const a of monthCosts) cats[a.category] = (cats[a.category] || 0) + a.amount;
-  for (const [k, v] of Object.entries(cats).sort((a, b) => b[1] - a[1])) {
-    const r = el('div', 'kv'); r.append(el('span', '', k), el('b', '', money(v) + ` · ${Math.round(v / total * 100)}%`)); box.append(r);
-  }
+  for (const [k, v] of Object.entries(cats).sort((a, b) => b[1] - a[1])) { const r = el('div', 'kv'); r.append(el('span', '', k), el('b', '', money(v) + ` · ${Math.round(v / total * 100)}%`)); box.append(r); }
   const cl = $('costList'); cl.replaceChildren();
   if (!state.costs.length) cl.append(el('p', 'emptymsg', 'Расходов пока нет. Нажми ＋ сверху.'));
   for (const a of [...state.costs].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 60)) {
-    const r = el('button', 'row'); r.type = 'button';
-    const n = el('div', 'rowmain'); n.append(el('b', '', a.name), el('small', '', a.date.split('-').reverse().join('.') + ' · ' + a.category));
+    const r = el('button', 'row'); r.type = 'button'; const n = el('div', 'rowmain'); n.append(el('b', '', a.name), el('small', '', a.date.split('-').reverse().join('.') + ' · ' + a.category));
     r.append(n, el('span', 'rowend', money(a.amount)), el('span', 'chev', '›')); r.onclick = () => openCost(a.id); cl.append(r);
   }
   const cp = $('compareList'); cp.replaceChildren();
   const per25 = a => a.price * 2500 / (a.weight * a.protein);
   const sorted = [...state.comparisons].sort((a, b) => per25(a) - per25(b));
   sorted.forEach((a, i) => {
-    const r = el('div', 'row'); const n = el('div', 'rowmain');
-    n.append(el('b', '', (i === 0 && sorted.length > 1 ? '🏆 ' : '') + a.name), el('small', '', `${money(a.price)} · ${a.weight} г · ${a.protein} г белка/100 г`));
-    const del = el('button', 'x', '✕'); del.type = 'button'; del.setAttribute('aria-label', 'Удалить'); del.onclick = () => { if (confirm('Удалить сравнение?')) { state.comparisons = state.comparisons.filter(x => x.id !== a.id); persist(); renderEco(); } };
+    const r = el('div', 'row'); const n = el('div', 'rowmain'); n.append(el('b', '', (i === 0 && sorted.length > 1 ? '🏆 ' : '') + a.name), el('small', '', `${money(a.price)} · ${a.weight} г · ${a.protein} г белка/100 г`));
+    const del = btn('x', '✕', () => { if (confirm('Удалить сравнение?')) { state.comparisons = state.comparisons.filter(x => x.id !== a.id); persist(); renderEco(); } }); del.setAttribute('aria-label', 'Удалить');
     r.append(n, el('span', 'rowend', money(per25(a)) + ' / 25 г'), del); cp.append(r);
   });
 }
 function openCost(id) {
   const a = state.costs.find(x => x.id === id) || {};
-  formSheet(id ? 'Расход' : 'Расход на еду', [
-    { name: 'name', label: 'Название', required: true, value: a.name, placeholder: 'Обед в кафе' },
-    { name: 'amount', label: 'Сумма, IDR', type: 'number', min: 0, required: true, value: a.amount },
-    { name: 'date', label: 'Дата', type: 'date', required: true, value: a.date || localDate() },
-    { name: 'category', label: 'Категория', type: 'select', options: [...new Set([...CATEGORIES, ...(a.category ? [a.category] : [])])], value: a.category || 'кафе' },
-  ], v => {
-    const b = { id: id || uid(), name: v.name.trim(), date: v.date, amount: Number(v.amount), category: v.category };
-    const i = state.costs.findIndex(x => x.id === b.id); if (i >= 0) state.costs[i] = b; else state.costs.push(b);
-  }, id ? { label: 'Удалить', run: confirmRemove('costs', id) } : null);
+  sheet(id ? 'Расход' : 'Расход на еду', c => {
+    const n = inp('text', a.name || '', { id: 'cn', placeholder: 'Обед в кафе' }); c.append(field('Что', n));
+    const am = inp('number', a.amount ?? '', { id: 'ca', min: 0 }); c.append(field('Сумма, IDR', am));
+    const qa = el('div', 'qchips'); for (const v of [25000, 50000, 100000, 200000]) qa.append(btn('', (v / 1000) + 'k', () => { am.value = v; })); c.append(qa);
+    const d = inp('date', a.date || localDate(), { id: 'cd' }); c.append(field('Дата', d));
+    const cat = new Set([a.category || 'кафе']); const cl = el('label', 'f', 'Категория'); cl.style.marginTop = '12px'; c.append(cl, chips([...new Set([...CATEGORIES, ...(a.category ? [a.category] : [])])], cat, { multi: false }));
+    const row = el('div', 'btnrow'); row.style.marginTop = '14px';
+    row.append(btn('btn primary', 'Сохранить', () => {
+      if (!n.value.trim() || am.value === '') return toast('Нужны название и сумма');
+      const b = { id: id || uid(), name: n.value.trim(), date: d.value || localDate(), amount: num(am.value), category: [...cat][0] };
+      const i = state.costs.findIndex(x => x.id === b.id); if (i >= 0) state.costs[i] = b; else state.costs.push(b);
+      persist(); closeSheet(); renderEco();
+    }));
+    if (id) row.append(btn('btn danger', 'Удалить', () => { state.costs = state.costs.filter(x => x.id !== id); persist(); closeSheet(); renderEco(); }));
+    c.append(row);
+  });
 }
 $('compareForm').addEventListener('submit', e => {
   e.preventDefault();
-  state.comparisons.push({ id: uid(), name: $('cmpName').value.trim(), price: Number($('cmpPrice').value), weight: Number($('cmpWeight').value), protein: Number($('cmpProtein').value) });
+  state.comparisons.push({ id: uid(), name: $('cmpName').value.trim(), price: num($('cmpPrice').value), weight: num($('cmpWeight').value), protein: num($('cmpProtein').value) });
   e.target.reset(); persist(); renderEco(); toast('Добавлено в сравнение');
 });
 
 // ---------- ANALYTICS ----------
 function renderStats() {
   document.querySelectorAll('#periodSeg button').forEach(b => b.classList.toggle('on', +b.dataset.period === period));
-  const end = localDate();
-  const dates = Array.from({ length: period }, (_, i) => shift(end, i - period + 1));
+  const end = localDate(), dates = Array.from({ length: period }, (_, i) => shift(end, i - period + 1));
   const data = dates.map(d => ({ d, items: state.days[d] || [], s: sum(state.days[d] || []) }));
   const valid = data.filter(x => x.items.length), g = state.goals;
-  const max = Math.max(g.k * 1.15, ...data.map(x => x.s.k), 1);
+  const max = Math.max(g.k * 1.15, ...data.map(x => x.s.k), 1), H = 128;
   const bars = $('bars'); bars.replaceChildren();
-  const H = 128;
   const line = el('div', 'goalline'); line.style.bottom = (g.k / max * H + 22) + 'px'; bars.append(line);
   for (const x of data) {
     const b = el('div', 'bar'), v = el('i', x.items.length ? (x.s.k > g.k * 1.05 ? 'over' : '') : 'empty');
@@ -521,60 +781,109 @@ function renderStats() {
     if (period > 7) b.style.minWidth = period > 30 ? '9px' : '18px';
     b.title = x.d + ' · ' + (x.items.length ? Math.round(x.s.k) + ' ккал' : 'нет данных');
     b.append(el('span', '', period <= 7 && x.items.length ? Math.round(x.s.k) : ''), v, el('span', '', period <= 30 ? (period <= 7 ? asDate(x.d).toLocaleDateString('ru-RU', { weekday: 'short' }) : x.d.slice(8)) : (x.d.slice(8) === '01' ? x.d.slice(5, 7) : '')));
-    b.style.cursor = x.items.length ? 'pointer' : 'default';
-    if (x.items.length) b.onclick = () => { selected = x.d; go('track'); };
+    if (x.items.length) { b.style.cursor = 'pointer'; b.onclick = () => { selected = x.d; go('track'); }; }
     bars.append(b);
   }
   if (period > 7) requestAnimationFrame(() => { bars.scrollLeft = bars.scrollWidth; });
   const avg = k => valid.length ? valid.reduce((a, b) => a + b.s[k], 0) / valid.length : null;
-  let streak = 0; for (let d = end; state.days[d]?.length; d = shift(d, -1)) streak++;
   const spend = state.costs.filter(c => c.date >= dates[0] && c.date <= end).reduce((s, c) => s + c.amount, 0);
+  const pdays = valid.filter(x => x.s.p >= g.p).length;
   const m = $('metrics'); m.replaceChildren();
   for (const [n, v] of [
     ['Средние ккал', avg('k') === null ? '—' : Math.round(avg('k'))],
-    ['Средний белок', avg('p') === null ? '—' : fmt(avg('p')) + ' г'],
-    ['Дней с записями', `${valid.length}/${period}`],
-    ['Серия', streak + ' ' + plural(streak, 'день', 'дня', 'дней')],
+    ['Средний белок', avg('p') === null ? '—' : Math.round(avg('p')) + ' г'],
+    ['Дней с записями', `${valid.length} из ${period}`],
+    ['Белок в норме', `${pdays} ${plural(pdays, 'день', 'дня', 'дней')}`],
     ['В цели ккал ±10%', valid.filter(x => Math.abs(x.s.k - g.k) <= g.k * .1).length],
-    ['Цель по белку', valid.filter(x => x.s.p >= g.p).length + ' ' + plural(valid.filter(x => x.s.p >= g.p).length, 'день', 'дня', 'дней')],
-    ['Расходы за период', money(spend)],
-    ['Расход в день', valid.length || spend ? money(spend / period) : '—'],
+    ['Расходы на еду', money(spend)],
   ]) { const q = el('div', 'metric glass'); q.append(el('small', '', n), el('b', '', String(v))); m.append(q); }
-  const ma = $('macroAvg'); ma.replaceChildren(el('div', 'eyebrow', 'Средние БЖУ vs цель'));
+  const ma = $('macroAvg'); ma.replaceChildren(el('div', 'eyebrow', 'Средние БЖУ и цель'));
   for (const [key, name, color] of MACROS) {
     const a = avg(key), r = el('div'); r.style.margin = '12px 0 4px';
-    const top = el('div', 'kv'); top.style.cssText = 'border:0;padding:0 0 6px'; top.append(el('span', '', name), el('b', '', a === null ? '—' : `${fmt(a)} / ${g[key]} г`));
-    const t = el('div', 'track'), f = el('i'); f.style.width = (a ? Math.min(100, a / g[key] * 100) : 0) + '%'; f.style.background = color; t.append(f);
-    r.append(top, t); ma.append(r);
+    const top = el('div', 'kv'); top.style.cssText = 'border:0;padding:0 0 6px'; top.append(el('span', '', name), el('b', '', a === null ? '—' : `${Math.round(a)} / ${g[key]} г`));
+    const t = el('div', 'track'), f = el('i'); f.style.width = (a ? Math.min(100, a / g[key] * 100) : 0) + '%'; f.style.background = color; t.append(f); r.append(top, t); ma.append(r);
   }
+  renderWeight(); renderActivity(dates);
   const h = $('history'); h.replaceChildren();
   if (!valid.length) h.append(el('p', 'emptymsg', 'За период записей нет.'));
   for (const x of [...valid].reverse()) {
-    const b = el('button', 'row'); b.type = 'button';
-    const n = el('div', 'rowmain'); n.append(el('b', '', dayText(x.d)), el('small', '', `Б ${fmt(x.s.p)} · Ж ${fmt(x.s.f)} · У ${fmt(x.s.c)} · ${x.items.length} зап.`));
-    b.append(n, el('span', 'rowend', Math.round(x.s.k) + ' ккал'), el('span', 'chev', '›'));
-    b.onclick = () => { selected = x.d; go('track'); }; h.append(b);
+    const b = el('button', 'row'); b.type = 'button'; const n = el('div', 'rowmain'); n.append(el('b', '', dayText(x.d)), el('small', '', `Б ${Math.round(x.s.p)} · Ж ${Math.round(x.s.f)} · У ${Math.round(x.s.c)} · ${x.items.length} зап.`));
+    b.append(n, el('span', 'rowend', Math.round(x.s.k) + ' ккал'), el('span', 'chev', '›')); b.onclick = () => { selected = x.d; go('track'); }; h.append(b);
   }
 }
-document.querySelectorAll('#periodSeg button').forEach(b => b.addEventListener('click', () => { period = +b.dataset.period; renderStats(); }));
+function weightSeries() {
+  const pts = Object.entries(state.body).filter(([, v]) => Number.isFinite(v.weight)).sort(([a], [b]) => a.localeCompare(b));
+  let ema = null; return pts.map(([d, v]) => { ema = ema === null ? v.weight : ema + 0.15 * (v.weight - ema); return { d, w: v.weight, t: ema }; });
+}
+function renderWeight() {
+  const c = $('weightCard'); c.replaceChildren();
+  const head = el('div', 'kv'); head.style.cssText = 'border:0;padding:0'; head.append(el('div', 'eyebrow', 'Вес · тренд'), btn('btn tinted sm', '＋ Вес', openWeight)); c.append(head);
+  const all = weightSeries(), since = shift(localDate(), -Math.max(period, 14)), s = all.filter(x => x.d >= since);
+  if (s.length < 2) { c.append(el('p', 'note', 'Взвешивайся утром 2–3 раза в неделю. Здесь будет сглаженный тренд: дневные скачки ±1–2 кг из-за воды не путают картину.')); return; }
+  const last = s.at(-1), first = s[0], ch = last.t - first.t;
+  const k = el('div', 'kpis'); const a = el('div'); a.append(el('b', '', fmt(last.t) + ' кг'), el('small', '', 'тренд')); const b = el('div'); b.append(el('b', ch <= 0 ? 'up' : 'down', (ch > 0 ? '+' : '') + fmt(ch) + ' кг'), el('small', '', `за ${Math.round((asDate(last.d) - asDate(first.d)) / 864e5)} дн.`)); k.append(a, b); c.append(k);
+  const W = Math.max(280, c.clientWidth - 36 || 320), Hh = 150, pad = 22;
+  const lo = Math.min(...s.map(x => Math.min(x.w, x.t))) - .3, hi = Math.max(...s.map(x => Math.max(x.w, x.t))) + .3;
+  const t0 = asDate(s[0].d).getTime(), t1 = asDate(last.d).getTime() || t0 + 1;
+  const X = d => pad + (asDate(d).getTime() - t0) / Math.max(1, t1 - t0) * (W - pad * 2), Y = v => 8 + (hi - v) / (hi - lo) * (Hh - 28);
+  const svgNS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${Hh}`); svg.setAttribute('class', 'wchart');
+  for (const x of s) { const ci = document.createElementNS(svgNS, 'circle'); ci.setAttribute('cx', X(x.d)); ci.setAttribute('cy', Y(x.w)); ci.setAttribute('r', 3.5); ci.setAttribute('class', 'dot'); svg.append(ci); }
+  const pl = document.createElementNS(svgNS, 'polyline'); pl.setAttribute('points', s.map(x => `${X(x.d)},${Y(x.t)}`).join(' ')); pl.setAttribute('class', 'trend'); svg.append(pl);
+  for (const [v, y] of [[hi, Y(hi) + 10], [lo, Y(lo) - 2]]) { const t = document.createElementNS(svgNS, 'text'); t.setAttribute('x', 0); t.setAttribute('y', y); t.textContent = fmt(v); svg.append(t); }
+  c.append(svg, el('p', 'note', 'Точки — взвешивания, линия — тренд. Смотри на линию.'));
+}
+function renderActivity(dates) {
+  const c = $('activityCard'); c.replaceChildren();
+  const head = el('div', 'kv'); head.style.cssText = 'border:0;padding:0'; head.append(el('div', 'eyebrow', 'Активность'), btn('btn tinted sm', '＋ Шаги', openSteps)); c.append(head);
+  const rows = dates.map(d => ({ d, ...(state.body[d] || {}) })).filter(x => Number.isFinite(x.steps) || Number.isFinite(x.active));
+  if (!rows.length) { c.append(el('p', 'note', 'Шаги и активные калории можно вносить вручную или одной командой из «Здоровья» (⚙ → Шаги и вес).')); return; }
+  const st = rows.filter(x => Number.isFinite(x.steps)), ac = rows.filter(x => Number.isFinite(x.active));
+  const k = el('div', 'kpis');
+  if (st.length) { const a = el('div'); a.append(el('b', '', Math.round(st.reduce((s, x) => s + x.steps, 0) / st.length).toLocaleString('ru-RU')), el('small', '', 'шагов в день')); k.append(a); }
+  if (ac.length) { const a = el('div'); a.append(el('b', '', Math.round(ac.reduce((s, x) => s + x.active, 0) / ac.length)), el('small', '', 'активных ккал/день')); k.append(a); }
+  c.append(k);
+  if (st.length) {
+    const max = Math.max(...st.map(x => x.steps), 10000), bars = el('div', 'bars'); bars.style.height = '110px';
+    for (const d of dates.slice(-Math.min(dates.length, 30))) { const v = state.body[d]?.steps; const b = el('div', 'bar'), i = el('i', Number.isFinite(v) ? '' : 'empty'); i.style.height = (Number.isFinite(v) ? Math.max(4, v / max * 80) : 4) + 'px'; b.title = d + (Number.isFinite(v) ? ` · ${v} шагов` : ''); b.append(i); bars.append(b); }
+    c.append(bars);
+  }
+}
+function openWeight() {
+  sheet('Вес', c => {
+    const w = inp('number', weightSeries().at(-1)?.w ?? '', { id: 'ww', min: 20, max: 400, placeholder: 'кг' }); c.append(field('Вес утром, кг', w));
+    const d = inp('date', localDate(), { id: 'wd' }); c.append(field('Дата', d));
+    const b = btn('btn primary block', 'Сохранить', () => { const v = num(w.value); if (!v) return toast('Укажи вес'); (state.body[d.value] ||= {}).weight = v; persist(); closeSheet(); renderStats(); }); b.style.marginTop = '14px'; c.append(b);
+    setTimeout(() => w.focus({ preventScroll: true }), 250);
+  });
+}
+function openSteps() {
+  sheet('Активность', c => {
+    const d = inp('date', localDate(), { id: 'sd' }); const cur = state.body[localDate()] || {};
+    const s = inp('number', cur.steps ?? '', { id: 'ss', min: 0, placeholder: '8000' }); const a = inp('number', cur.active ?? '', { id: 'sa', min: 0, placeholder: '350' });
+    c.append(field('Шаги', s), field('Активные калории (из «Здоровья»)', a), field('Дата', d));
+    const b = btn('btn primary block', 'Сохранить', () => { const o = (state.body[d.value] ||= {}); if (s.value !== '') o.steps = Math.round(num(s.value)); if (a.value !== '') o.active = Math.round(num(a.value)); persist(); closeSheet(); renderStats(); }); b.style.marginTop = '14px'; c.append(b);
+  });
+}
 
 // ---------- SETTINGS ----------
+const HEALTH_TPL = 'fuel:steps={Шаги}&active={Активная энергия}&weight={Вес}';
 async function renderSettings() {
   for (const x of 'kpfc') $('g' + x).value = state.goals[x];
   goalCheck();
   const s = store.getSettings(); $('aiUrl').value = s.aiUrl || ''; $('aiToken').value = s.aiToken || '';
-  $('aiState').textContent = ai.aiReady() ? 'Сервер указан. Нажми «Проверить».' : 'Не подключено.';
+  $('aiState').textContent = ai.aiReady() ? 'Сервер указан. Нажми «Проверить».' : 'Не подключено — пока тренер понимает только «Мои блюда».';
+  $('healthTpl').textContent = HEALTH_TPL;
   const info = await store.storageInfo();
   const days = Object.keys(state.days).length, meals = Object.values(state.days).reduce((a, b) => a + b.length, 0);
-  $('storageInfo').textContent = `Хранится на этом устройстве (${info.backend === 'indexeddb' ? 'IndexedDB' : 'localStorage'}${info.persisted ? ', защищено от автоочистки' : ''}). ${meals} ${plural(meals, 'запись', 'записи', 'записей')} за ${days} ${plural(days, 'день', 'дня', 'дней')}` + (info.usage != null ? `, занято ${(info.usage / 1048576).toFixed(1)} МБ.` : '.') + ' Делай экспорт раз в неделю — это твоя резервная копия.';
+  $('storageInfo').textContent = `Всё хранится на этом телефоне${info.persisted ? ' и защищено от автоочистки' : ''}: ${meals} ${plural(meals, 'запись', 'записи', 'записей')} за ${days} ${plural(days, 'день', 'дня', 'дней')}` + (info.usage != null ? `, ${(info.usage / 1048576).toFixed(1)} МБ.` : '.') + ' Экспорт раз в неделю — твоя резервная копия.';
   $('version').textContent = 'FUEL ' + VERSION;
 }
 function goalCheck() {
   const k = +$('gk').value, kk = 4 * +$('gp').value + 9 * +$('gf').value + 4 * +$('gc').value;
-  $('goalCheck').textContent = kk ? `БЖУ по формуле 4/9/4 = ${Math.round(kk)} ккал${Math.abs(kk - k) > k * .05 ? ` (цель ${k} — расхождение ${Math.round(kk - k)})` : ' ✓ совпадает с целью'}` : '';
+  $('goalCheck').textContent = kk ? `БЖУ дают ${Math.round(kk)} ккал${Math.abs(kk - k) > k * .05 ? ` — на ${Math.abs(Math.round(kk - k))} ${kk > k ? 'больше' : 'меньше'} цели` : ' ✓ совпадает с целью'}` : '';
 }
 for (const x of 'kpfc') $('g' + x).addEventListener('input', goalCheck);
-$('goalsForm').addEventListener('submit', e => { e.preventDefault(); for (const x of 'kpfc') state.goals[x] = Number($('g' + x).value); persist(); toast('Цели сохранены'); });
+$('goalsForm').addEventListener('submit', e => { e.preventDefault(); for (const x of 'kpfc') state.goals[x] = num($('g' + x).value) || state.goals[x]; persist(); toast('Цели сохранены'); });
 $('aiForm').addEventListener('submit', e => {
   e.preventDefault();
   let url = $('aiUrl').value.trim(); if (url && !/^https:\/\//.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(url)) url = 'https://' + url.replace(/^\w+:\/\//, '');
@@ -584,8 +893,24 @@ $('aiForm').addEventListener('submit', e => {
 async function testAI() {
   if (!ai.aiReady()) { $('aiState').textContent = 'Не подключено.'; return; }
   $('aiState').textContent = 'Проверяю…';
-  try { const h = await ai.health(); $('aiState').textContent = `✓ Подключено · модели: ${h.vision || '?'} / ${h.transcribe || '?'}`; }
+  try { const h = await ai.health(); $('aiState').textContent = `✓ Подключено · ${h.vision || '?'} · голос: ${h.transcribe || '?'}`; }
   catch (e) { $('aiState').textContent = '✕ ' + e.message; }
+}
+function importHealth(raw) {
+  const s = decodeURIComponent(String(raw || ''));
+  const get = k => { const m = s.match(new RegExp(k + '=([\\d.,]+)')); return m ? num(m[1]) : null; };
+  const date = (s.match(/date=(\d{4}-\d{2}-\d{2})/) || [])[1] || localDate();
+  const steps = get('steps'), active = get('active'), weight = get('weight');
+  if (steps === null && active === null && weight === null) { toast('Не нашёл данных. Сначала запусти команду «FUEL Здоровье»'); return false; }
+  const o = (state.body[date] ||= {});
+  if (steps !== null) o.steps = Math.round(steps); if (active !== null) o.active = Math.round(active); if (weight !== null && weight > 20) o.weight = fmt(weight);
+  persist(); toast(`Здоровье: ${[steps !== null && `${Math.round(steps)} шагов`, active !== null && `${Math.round(active)} ккал`, weight !== null && `${fmt(weight)} кг`].filter(Boolean).join(' · ')}`);
+  if (location.hash.startsWith('#health')) history.replaceState(null, '', '#stats');
+  go('stats', { push: false }); return true;
+}
+async function pasteHealth() {
+  let t = ''; try { t = await navigator.clipboard.readText(); } catch { t = window.prompt('Вставь текст из команды') || ''; }
+  importHealth(t);
 }
 async function exportData() {
   await store.flush();
@@ -604,7 +929,7 @@ $('importFile').addEventListener('change', async e => {
   } catch { toast('Не удалось прочитать резервную копию'); }
 });
 async function wipeAll() {
-  if (!confirm('Стереть дневник, память, эксперименты и расходы на этом устройстве? Это нельзя отменить.')) return;
+  if (!confirm('Стереть дневник, блюда, эксперименты и расходы на этом устройстве? Это нельзя отменить.')) return;
   await store.wipe(); state = store.blankState(); await store.save(state, { now: true }); toast('Данные стёрты'); go('track');
 }
 async function shareApp() {
@@ -617,21 +942,22 @@ async function shareApp() {
 const ACTIONS = {
   'day-prev': () => { selected = shift(selected, -1); renderTrack(); },
   'day-next': () => { selected = shift(selected, 1); renderTrack(); },
-  'memory-new': () => openMemory(), 'lab-new': () => openLab(), 'cost-new': () => openCost(),
-  'ai-analyze': runAI, templates: estimateFromTemplates, 'copy-prompt': copyPrompt, 'apply-json': applyJSON,
-  'ai-test': testAI, export: exportData, wipe: wipeAll, 'share-app': shareApp,
+  'chat-open': openChat, 'chat-close': () => closeChat(), manual: () => openManual(),
+  'rec-cancel': () => { if (comp.recorder) stopRecording(false); if (comp.dictation) { comp.dictation.abort?.(); comp.dictation = null; setRecUI(false); } },
+  'dish-new': () => openDish(), 'lab-new': () => openLabForm(), 'cost-new': () => openCost(),
+  'ai-test': testAI, export: exportData, wipe: wipeAll, 'share-app': shareApp, 'health-paste': pasteHealth,
+  'copy-tpl': async () => { try { await navigator.clipboard.writeText(HEALTH_TPL); toast('Шаблон скопирован'); } catch { window.prompt('Шаблон', HEALTH_TPL); } },
 };
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-act],[data-go],[data-add],[data-close]'); if (!t) return;
+  const t = e.target.closest('[data-act],[data-go],[data-close]'); if (!t) return;
   if (t.dataset.go) go(t.dataset.go);
-  else if (t.dataset.add) { if (current() !== 'track') go('track'); openMeal(t.dataset.add); }
-  else if (t.hasAttribute('data-close')) closeSheet(t.closest('dialog'));
+  else if (t.hasAttribute('data-close')) closeSheet();
   else ACTIONS[t.dataset.act]?.();
 });
 $('day').addEventListener('change', e => { if (e.target.value) { selected = e.target.value; renderTrack(); } });
-// tap on backdrop closes a sheet
-for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) closeSheet(d); });
-// midnight rollover while app stays open
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
+document.querySelectorAll('#periodSeg button').forEach(b => b.addEventListener('click', () => { period = +b.dataset.period; renderStats(); }));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('chat').hidden && !$('sheet').open) closeChat(); });
 let lastToday = localDate();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && localDate() !== lastToday) { if (selected === lastToday) selected = localDate(); lastToday = localDate(); renderPage(); } });
 
@@ -639,11 +965,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 (async () => {
   state = await store.load();
   await store.save(state, { now: true });
-  go(location.hash.slice(1) || 'track', { push: false });
+  const h = location.hash.slice(1);
+  if (h.startsWith('health')) importHealth(h); else go(h || 'track', { push: false });
+  syncComposer();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').then(reg => {
-      reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' && hadController) toast('FUEL обновлён до новой версии'); }); });
+      reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'activated' && hadController) toast('FUEL обновлён'); }); });
     }).catch(() => {});
   }
   window.__fuel = { get state() { return state; }, store, VERSION };

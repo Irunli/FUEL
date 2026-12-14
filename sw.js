@@ -1,6 +1,6 @@
 // FUEL service worker: network-first for app files (updates arrive immediately),
 // cache fallback for offline. Bump VERSION on every release.
-const VERSION = 'fuel-2.1.0';
+const VERSION = 'fuel-2.2.0';
 const CORE = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/ai.js', './js/foods.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
