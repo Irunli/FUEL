@@ -1,0 +1,22 @@
+// FUEL service worker: network-first for app files (updates arrive immediately),
+// cache fallback for offline. Bump VERSION on every release.
+const VERSION = 'fuel-2.1.0';
+const CORE = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/ai.js', './js/foods.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE))); self.skipWaiting(); });
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k.startsWith('fuel')).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request, url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return; // AI + food DB go straight to network
+  e.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
+      if (res.ok) cache.put(req.mode === 'navigate' ? './index.html' : req, res.clone());
+      return res;
+    } catch {
+      return (await cache.match(req.mode === 'navigate' ? './index.html' : req, { ignoreSearch: true })) || Response.error();
+    }
+  })());
+});

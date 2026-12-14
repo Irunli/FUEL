@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#eef1f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#06080d" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="FUEL.">
+<meta name="description" content="FUEL. — дневник питания: КБЖУ по фото, голосу и тексту, привычки, эксперименты и расходы.">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<title>FUEL. — дневник питания</title>
+</head>
+<body>
+<div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-track" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-memory" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
+  <symbol id="i-lab" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.8 18a2 2 0 001.7 3h11a2 2 0 001.7-3L14 9V3"/><path d="M7.5 14h9"/></symbol>
+  <symbol id="i-eco" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h3"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.7"/><path d="M20 16l-5-5-8 8"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 6h14M5 11h14M5 16h9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+</svg>
+
+<main>
+  <header class="topbar">
+    <div><div class="logo">fuel<i>.</i></div><div class="tagline">NUTRITION INTELLIGENCE · 2.0</div></div>
+    <button class="circle glass" data-go="settings" aria-label="Настройки"><svg><use href="#i-gear"/></svg></button>
+  </header>
+
+  <!-- TRACK -->
+  <section class="page" id="page-track">
+    <div class="datebar glass">
+      <button data-act="day-prev" aria-label="Предыдущий день">‹</button>
+      <label><span id="dayText"></span><input id="day" type="date" aria-label="Выбрать дату"></label>
+      <button data-act="day-next" aria-label="Следующий день">›</button>
+    </div>
+    <div class="card glass">
+      <div class="eyebrow" id="dayLabel">Дневная цель</div>
+      <div class="hero" style="margin-top:10px">
+        <div class="ring"><svg viewBox="0 0 150 150"><circle class="bgc" cx="75" cy="75" r="65" stroke-width="11" fill="none"/><circle id="ring" class="fg" cx="75" cy="75" r="65" stroke="var(--accent)" stroke-width="11" stroke-linecap="round" fill="none" stroke-dasharray="0 408.4"/></svg>
+          <div class="ringtext"><strong id="total">0</strong><span class="small" id="goalText">из 0 ккал</span></div></div>
+        <div><div class="small" id="remainLabel">Осталось</div><div class="big" id="remain">0</div><div class="small" style="margin:2px 0 10px">ккал</div><span class="pill accent" id="percent">0%</span></div>
+      </div>
+      <div class="macros" id="macros"></div>
+    </div>
+    <div class="quick">
+      <button class="glass" data-add="photo"><svg><use href="#i-camera"/></svg>Фото</button>
+      <button class="glass" data-add="voice"><svg><use href="#i-mic"/></svg>Голос</button>
+      <button class="glass" data-add="text"><svg><use href="#i-text"/></svg>Текст</button>
+      <button class="glass" data-add="db"><svg><use href="#i-search"/></svg>База</button>
+    </div>
+    <div class="sectionhead"><h2>Дневник</h2><span id="count" class="small"></span></div>
+    <div class="card tight glass" id="meals"></div>
+    <p class="note" id="aiStatusNote"></p>
+  </section>
+
+  <!-- MEMORY -->
+  <section class="page" id="page-memory" hidden>
+    <div class="pagehead"><div><div class="eyebrow">01 · Personal knowledge</div><h1>Memory</h1></div>
+      <button class="circle glass" data-act="memory-new" aria-label="Добавить"><svg><use href="#i-plus"/></svg></button></div>
+    <p class="note">Привычные блюда и правила. Шаблоны с КБЖУ добавляются в дневник в один тап, правила учитываются AI при распознавании.</p>
+    <div class="card tight glass" id="memoryList"></div>
+  </section>
+
+  <!-- LAB -->
+  <section class="page" id="page-lab" hidden>
+    <div class="pagehead"><div><div class="eyebrow">02 · Personal experiments</div><h1>Lab</h1></div>
+      <button class="circle glass" data-act="lab-new" aria-label="Новый эксперимент"><svg><use href="#i-plus"/></svg></button></div>
+    <p class="note">Одно изменение, ежедневная оценка 0–10. Сравнение показывает изменения, но не доказывает причину.</p>
+    <div id="labList"></div>
+  </section>
+
+  <!-- ECONOMICS -->
+  <section class="page" id="page-eco" hidden>
+    <div class="pagehead"><div><div class="eyebrow">03 · Food economics</div><h1>Economics</h1></div>
+      <button class="circle glass" data-act="cost-new" aria-label="Добавить расход"><svg><use href="#i-plus"/></svg></button></div>
+    <div class="card glass" id="costSummary"></div>
+    <div class="sectionhead"><h2>Расходы</h2></div>
+    <div class="card tight glass" id="costList"></div>
+    <div class="sectionhead"><h2>Цена белка</h2></div>
+    <div class="card glass">
+      <p class="note" style="margin-top:0">Сколько стоят 25 г белка в разных продуктах. Это расчёт, не расход.</p>
+      <form id="compareForm">
+        <input id="cmpName" placeholder="Название продукта" required>
+        <div class="grid2" style="margin-top:8px">
+          <div><label class="f" for="cmpPrice">Цена упаковки, IDR</label><input id="cmpPrice" type="number" inputmode="decimal" min="0" required></div>
+          <div><label class="f" for="cmpWeight">Вес упаковки, г</label><input id="cmpWeight" type="number" inputmode="decimal" min="1" required></div>
+        </div>
+        <label class="f" for="cmpProtein">Белок на 100 г</label><input id="cmpProtein" type="number" inputmode="decimal" min="0.01" max="100" step="any" required>
+        <button class="btn primary block" style="margin-top:12px">Сравнить</button>
+      </form>
+      <div id="compareList" style="margin-top:8px"></div>
+    </div>
+  </section>
+
+  <!-- ANALYTICS -->
+  <section class="page" id="page-stats" hidden>
+    <div class="pagehead"><div><div class="eyebrow">04 · Analytics</div><h1>Аналитика</h1></div></div>
+    <div class="seg glass" id="periodSeg"><button data-period="7" class="on">7 дней</button><button data-period="30">30 дней</button><button data-period="90">90 дней</button></div>
+    <div class="card glass"><div class="eyebrow">Калории по дням</div><div class="bars withgoal" id="bars"></div><p class="note" style="margin-bottom:0">Пунктир — цель. Серые дни без записей не считаются нулём.</p></div>
+    <div class="metrics" id="metrics"></div>
+    <div class="card glass" id="macroAvg"></div>
+    <div class="card tight glass" id="history"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="page" id="page-settings" hidden>
+    <div class="pagehead"><div><div class="eyebrow">Настройки</div><h1>Ещё</h1></div></div>
+    <div class="card glass">
+      <div class="eyebrow">Цели на день</div>
+      <form id="goalsForm">
+        <div class="grid4">
+          <div><label class="f" for="gk">Ккал</label><input id="gk" type="number" inputmode="numeric" min="1" required></div>
+          <div><label class="f" for="gp">Белки</label><input id="gp" type="number" inputmode="numeric" min="1" required></div>
+          <div><label class="f" for="gf">Жиры</label><input id="gf" type="number" inputmode="numeric" min="1" required></div>
+          <div><label class="f" for="gc">Углев.</label><input id="gc" type="number" inputmode="numeric" min="1" required></div>
+        </div>
+        <p class="note" id="goalCheck"></p>
+        <button class="btn primary block">Сохранить цели</button>
+      </form>
+    </div>
+    <div class="card glass">
+      <div class="eyebrow">AI-распознавание</div>
+      <p class="note">Фото, голос и текст распознаются через твой AI-сервер (Cloudflare Worker с ключом OpenAI). Ключ OpenAI хранится только на сервере и в приложение не попадает.</p>
+      <form id="aiForm">
+        <label class="f" for="aiUrl">Адрес сервера</label><input id="aiUrl" type="text" inputmode="url" spellcheck="false" placeholder="https://fuel-ai.<имя>.workers.dev" autocomplete="off" autocapitalize="off">
+        <label class="f" for="aiToken">Код доступа</label><input id="aiToken" type="password" placeholder="выдаёт владелец сервера" autocomplete="off">
+        <div class="btnrow" style="margin-top:12px"><button class="btn primary" type="submit">Сохранить</button><button class="btn ghost" type="button" data-act="ai-test">Проверить</button></div>
+      </form>
+      <p class="note" id="aiState"></p>
+    </div>
+    <div class="card glass">
+      <div class="eyebrow">Данные</div>
+      <p class="note" id="storageInfo"></p>
+      <div class="btnrow">
+        <button class="btn ghost" data-act="export">Экспорт</button>
+        <label class="btn ghost" for="importFile">Импорт</label>
+      </div>
+      <input class="vh" type="file" id="importFile" accept="application/json,.json">
+      <p class="note">Импорт заменяет текущие данные после подтверждения. Старые бэкапы FUEL 1.x/2.0 совместимы.</p>
+      <button class="btn danger block" data-act="wipe" style="margin-top:6px">Стереть все данные</button>
+    </div>
+    <div class="card glass">
+      <div class="eyebrow">Установка на iPhone</div>
+      <p class="note">Открой эту страницу в Safari → «Поделиться» → «На экран Домой». Приложение работает офлайн, обновляется само.</p>
+      <div class="btnrow"><button class="btn tinted" data-act="share-app">Поделиться ссылкой</button></div>
+      <p class="note small" id="version"></p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar glass" aria-label="Разделы">
+  <button data-go="track" class="on"><svg><use href="#i-track"/></svg><span>Track</span></button>
+  <button data-go="memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
+  <button data-go="lab"><svg><use href="#i-lab"/></svg><span>Lab</span></button>
+  <button data-go="eco"><svg><use href="#i-eco"/></svg><span>Economics</span></button>
+  <button data-go="stats"><svg><use href="#i-stats"/></svg><span>Analytics</span></button>
+</nav>
+<button class="fab glass" data-add="text" aria-label="Добавить еду"><svg><use href="#i-plus"/></svg></button>
+
+<!-- Meal sheet -->
+<dialog class="sheet" id="mealSheet" aria-labelledby="mealTitle">
+  <div class="sheetbody glass">
+    <div class="grabber"></div>
+    <div class="sheethead"><h2 id="mealTitle">Добавить еду</h2><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="seg glass" id="modeSeg">
+      <button type="button" data-mode="photo">Фото</button><button type="button" data-mode="voice">Голос</button><button type="button" data-mode="text">Текст</button><button type="button" data-mode="db">База</button>
+    </div>
+
+    <div data-pane="photo">
+      <div class="dropzone">
+        <label class="glass press" for="photoCam"><svg><use href="#i-camera"/></svg>Камера</label>
+        <label class="glass press" for="photoLib"><svg><use href="#i-image"/></svg>Галерея</label>
+      </div>
+      <input class="vh" type="file" id="photoCam" accept="image/*" capture="environment">
+      <input class="vh" type="file" id="photoLib" accept="image/*">
+      <img id="preview" class="preview" alt="Фото блюда" hidden>
+    </div>
+
+    <div data-pane="voice">
+      <button type="button" class="rec" id="recBtn" aria-label="Записать голос"><svg><use href="#i-mic"/></svg></button>
+      <p class="note center" id="recHint">Нажми и скажи, что съел</p>
+    </div>
+
+    <div data-pane="db">
+      <div class="seg glass" id="dbSeg"><button type="button" data-src="memory" class="on">Мои шаблоны</button><button type="button" data-src="off">Open Food Facts</button></div>
+      <form id="dbForm" style="display:flex;gap:8px"><input id="dbQuery" type="search" placeholder="Например: греческий йогурт" autocomplete="off" enterkeyhint="search"><button class="btn tinted" style="flex:none" aria-label="Искать"><svg width="20" height="20"><use href="#i-search"/></svg></button></form>
+      <p class="note">Штрихкод тоже работает: введи цифры с упаковки.</p>
+      <div id="dbResults" class="card tight glass" hidden></div>
+    </div>
+
+    <form id="mealForm" autocomplete="off">
+      <div data-pane="photo voice text">
+        <label class="f" for="description">Описание</label>
+        <textarea id="description" placeholder="Например: 120 г сырой куриной грудки, рис 150 г, капучино"></textarea>
+        <div class="btnrow" style="margin-top:8px">
+          <button type="button" class="btn primary" id="aiBtn" data-act="ai-analyze"><span>Распознать AI</span></button>
+          <button type="button" class="btn ghost sm" data-act="templates">По шаблонам</button>
+        </div>
+        <div id="aiResult" class="panel glass" hidden></div>
+        <details class="panel glass" id="manualAI">
+          <summary class="small" style="cursor:pointer">Без сервера: через ChatGPT</summary>
+          <p class="note">Скопируй запрос, вставь в ChatGPT вместе с фото, ответ-JSON вставь сюда.</p>
+          <button type="button" class="btn ghost sm" data-act="copy-prompt">Скопировать запрос</button>
+          <div style="display:flex;gap:8px;margin-top:8px"><input id="aiJson" placeholder='{"name":"…","k":350,"p":28,"f":22,"c":10}'><button type="button" class="btn tinted sm" data-act="apply-json" style="flex:none">OK</button></div>
+        </details>
+      </div>
+
+      <div id="qtyBox" hidden>
+        <label class="f" for="qty" id="qtyLabel">Количество</label>
+        <div class="qty"><input id="qty" type="number" inputmode="decimal" min="0" step="any"><span class="unit" id="qtyUnit">г</span></div>
+      </div>
+
+      <label class="f" for="name">Название</label>
+      <input id="name" required placeholder="Название блюда">
+      <div class="grid4">
+        <div><label class="f" for="k">Ккал</label><input id="k" type="number" inputmode="decimal" min="0" step="any" required></div>
+        <div><label class="f" for="p">Белки</label><input id="p" type="number" inputmode="decimal" min="0" step="any" required></div>
+        <div><label class="f" for="f">Жиры</label><input id="f" type="number" inputmode="decimal" min="0" step="any" required></div>
+        <div><label class="f" for="c">Углев.</label><input id="c" type="number" inputmode="decimal" min="0" step="any" required></div>
+      </div>
+      <label class="check"><input id="approx" type="checkbox" checked> Приблизительная оценка</label>
+      <label class="check"><input id="toMemory" type="checkbox"> Сохранить в Memory как шаблон</label>
+      <div class="btnrow" style="margin-top:6px">
+        <button class="btn primary" type="submit">Сохранить</button>
+        <button class="btn danger" type="button" id="deleteMeal" hidden>Удалить</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<!-- Generic form sheet -->
+<dialog class="sheet" id="formSheet">
+  <div class="sheetbody glass">
+    <div class="grabber"></div>
+    <div class="sheethead"><h2 id="formTitle"></h2><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <form id="genericForm"></form>
+  </div>
+</dialog>
+
+<div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

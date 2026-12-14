@@ -1,0 +1,9 @@
+name = "fuel-ai"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+VISION_MODEL = "gpt-6-luna"
+TRANSCRIBE_MODEL = "gpt-transcribe"
+# Comma-separated list of sites allowed to call the API, e.g. "https://irunli.github.io"
+ALLOWED_ORIGINS = "*"
