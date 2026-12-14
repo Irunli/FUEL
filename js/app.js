@@ -1,6 +1,6 @@
-import * as store from './store.js';
-import * as ai from './ai.js';
-import { searchFoods } from './foods.js';
+import * as store from './store.js?v=220';
+import * as ai from './ai.js?v=220';
+import { searchFoods } from './foods.js?v=220';
 
 const VERSION = '2.2.0';
 const $ = id => document.getElementById(id);
