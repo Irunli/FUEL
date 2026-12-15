@@ -1,8 +1,8 @@
-import * as store from './store.js?v=230';
-import * as ai from './ai.js?v=230';
-import { searchFoods } from './foods.js?v=230';
+import * as store from './store.js?v=231';
+import * as ai from './ai.js?v=231';
+import { searchFoods } from './foods.js?v=231';
 
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -188,7 +188,7 @@ function addFromDish(d, q, meal) {
   d.uses = (d.uses || 0) + 1; d.lastQty = q; d.lastUsed = Date.now();
   const suffix = d.unit === 'г' || d.unit === 'мл' ? ` · ${fmt(q)} ${d.unit}` : q !== 1 ? ` × ${fmt(q)}` : '';
   return addMeal({ name: d.name + suffix, k: d.k * f, p: d.p * f, f: d.f * f, c: d.c * f, source: 'dish', dishId: d.id, approx: false,
-    base: { name: d.name, unit: d.unit, per: d.per, k: d.k, p: d.p, f: d.f, c: d.c }, qty: q, ...(meal ? { meal } : {}) });
+    base: { name: d.name, unit: d.unit, per: d.per, k: d.k, p: d.p, f: d.f, c: d.c }, qty: q, ...(d.photo ? { photo: d.photo } : {}), ...(meal ? { meal } : {}) });
 }
 function repeatYesterday() {
   const y = dayMeals(shift(selected, -1)); const ids = [];
@@ -231,19 +231,20 @@ async function toggleMic() {
   if (comp.dictation) { comp.dictation.stop(); return; }
   if (ai.aiReady() && ai.canRecord()) {
     try { comp.recorder = await ai.startRecording(); } catch { toast('Разреши доступ к микрофону в настройках Safari', { ms: 5000 }); return; }
-    setRecUI(true, 'Говори, что съел… нажми ■, чтобы отправить');
+    setRecUI(true, 'Говори, что съел… потом ↑ — отправить');
     const t0 = Date.now(); comp.timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (s >= 120) stopRecording(true); }, 250);
     return;
   }
   comp.dictation = ai.browserDictation(t => { msg.value = t; }, () => { comp.dictation = null; setRecUI(false); syncComposer(); });
-  if (comp.dictation) setRecUI(true, 'Слушаю… нажми ■, когда закончишь');
+  if (comp.dictation) setRecUI(true, 'Слушаю… потом ↑');
   else { msg.focus(); toast('Нажми 🎙 на клавиатуре iPhone и надиктуй', { ms: 4000 }); }
 }
 function setRecUI(on, hint) {
   $('recbar').hidden = !on; msg.hidden = on; $('recTime').textContent = '0:00';
   if (hint) $('recHint').textContent = hint;
-  const m = $('micBtn'); m.classList.toggle('rec', on); m.classList.toggle('accent', !on);
-  m.querySelector('use').setAttribute('href', on ? '#i-stop' : '#i-mic');
+  const m = $('micBtn'); m.classList.toggle('send', on); m.classList.toggle('accent', !on);
+  m.querySelector('use').setAttribute('href', on ? '#i-send' : '#i-mic');
+  m.setAttribute('aria-label', on ? 'Отправить' : 'Голос');
   syncComposer();
 }
 async function stopRecording(sendIt) {
@@ -560,6 +561,7 @@ function renderDishes() {
   if (!list.length) box.append(el('p', 'emptymsg', 'Пока пусто. Сохраняй блюда кнопкой ★ в любой записи или нажми ＋.'));
   for (const d of list) {
     const r = el('div', 'row'); const t = el('div', 'rowmain');
+    if (d.photo) { const im = el('img', 'thumb'); im.src = d.photo; im.alt = ''; r.append(im); }
     t.append(el('b', '', d.name), el('small', '', Number.isFinite(d.k) ? `${Math.round(d.k)} ккал · Б${fmt(d.p)} Ж${fmt(d.f)} У${fmt(d.c)} · на ${d.per} ${d.unit}${d.uses ? ` · ${d.uses} ${plural(d.uses, 'раз', 'раза', 'раз')}` : ''}` : 'без КБЖУ'));
     t.style.cursor = 'pointer'; t.onclick = () => openDish(d.id); r.append(t);
     if (Number.isFinite(d.k)) r.append(btn('btn tinted sm', '＋', () => portionForm({ ...d, kind: 'dish' }, null)));
@@ -577,11 +579,46 @@ function openDish(id) {
     const g = el('div', 'grid4'); const ins = {};
     for (const [x, l] of [['k', 'Ккал'], ['p', 'Белки'], ['f', 'Жиры'], ['c', 'Углев.']]) { ins[x] = inp('number', d[x] ?? '', { min: 0, id: 'd' + x }); g.append(field(l, ins[x])); }
     c.append(g);
-    const note = el('textarea'); note.id = 'dnote'; note.value = d.note || ''; note.placeholder = 'Состав или как готовлю (тренер учтёт)'; c.append(field('Заметка', note));
+    const note = el('textarea'); note.id = 'dnote'; note.value = d.note || ''; note.placeholder = 'Состав: например, банан, манго, гранола, кокосовая стружка, без сахара'; c.append(field('Состав / заметка', note));
+    // AI: photo + voice/text → KBJU of one portion
+    let photo = d.photo || '';
+    const ap = el('div', 'panel glass aipanel'); ap.append(el('b', '', 'Не знаешь КБЖУ? Посчитаю'), el('p', 'note', 'Добавь фото и/или опиши состав — заполню КБЖУ одной порции.'));
+    const prev = el('img', 'preview'); prev.alt = ''; prev.hidden = !photo; if (photo) prev.src = photo; ap.append(prev);
+    const arow = el('div', 'btnrow');
+    const ph = el('label', 'btn ghost sm'); ph.innerHTML = '<svg width="18" height="18"><use href="#i-camera"/></svg>'; ph.append(' Фото');
+    const pin = inp('file', null, { accept: 'image/*', className: 'vh' }); ph.append(pin);
+    pin.addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; try { const r = await compress(f, 1024, .74); photo = r.full; dthumb = r.thumb; prev.src = r.thumb; prev.hidden = false; } catch { toast('Не удалось открыть фото'); } });
+    let dthumb = d.photo || '', drec = null;
+    const mic = btn('btn ghost sm', '', async () => {
+      if (drec) { const r = drec; drec = null; mic.lastChild.textContent = ' …'; try { const { text } = await ai.transcribe(await r.stop()); if (text) note.value = (note.value ? note.value + ', ' : '') + text; } catch (e) { toast(e.message); } mic.lastChild.textContent = ' Голосом'; mic.classList.remove('tinted'); return; }
+      if (ai.aiReady() && ai.canRecord()) { try { drec = await ai.startRecording(); mic.lastChild.textContent = ' Готово ↑'; mic.classList.add('tinted'); } catch { toast('Разреши доступ к микрофону'); } return; }
+      const dic = ai.browserDictation(t => { note.value = t; }, () => {}); if (!dic) { note.focus(); toast('Надиктуй через 🎙 на клавиатуре'); }
+    });
+    mic.innerHTML = '<svg width="18" height="18"><use href="#i-mic"/></svg>'; mic.append(' Голосом');
+    const calc = btn('btn primary sm', 'Посчитать', async () => {
+      if (!ai.aiReady()) return toast('Подключи тренера в ⚙ → Тренер (AI)');
+      if (!n.value.trim() && !note.value.trim() && !photo) return toast('Добавь название, состав или фото');
+      calc.disabled = true; calc.textContent = 'Считаю…';
+      try {
+        const desc = [n.value.trim(), note.value.trim()].filter(Boolean).join('. ') + '. Посчитай одну обычную порцию этого блюда.';
+        const r = await ai.chat({ text: desc, images: photo ? [photo] : [], diary: [], dishes: [], rules: state.rules, history: [], date: localDate(), now: '', goals: state.goals });
+        const m = (r.ops || []).find(o => o.op === 'add' && o.meal)?.meal;
+        if (!m) throw new Error(r.reply || 'Не получилось посчитать');
+        for (const x of 'kpfc') ins[x].value = fmt(m[x]);
+        unit.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.textContent === 'Порция')); unit.value = 'порция'; per.value = 1; perL.textContent = 'КБЖУ на (порция)';
+        if (!n.value.trim()) n.value = m.name;
+        if (m.items?.length && !note.value.trim()) note.value = m.items.map(i => i.name + (i.grams ? ` ${Math.round(i.grams)} г` : '')).join(', ');
+        res.textContent = `≈ ${Math.round(m.k)} ккал на порцию` + (m.note ? ` · ${m.note}` : '') + '. Проверь и сохрани.';
+      } catch (e) { toast(e.message, { ms: 4500 }); }
+      finally { calc.disabled = false; calc.textContent = 'Посчитать'; }
+    });
+    arow.append(ph, mic, calc); ap.append(arow);
+    const res = el('p', 'note'); ap.append(res);
+    c.insertBefore(ap, unit); c.insertBefore(note.parentElement, ap);
     const row = el('div', 'btnrow'); row.style.marginTop = '14px';
     row.append(btn('btn primary', 'Сохранить', () => {
       if (!n.value.trim()) return toast('Нужно название');
-      const o = { ...d, id: d.id || uid(), name: n.value.trim(), unit: unit.value, per: num(per.value) || 1, note: note.value.trim(), uses: d.uses || 0 };
+      const o = { ...d, id: d.id || uid(), name: n.value.trim(), unit: unit.value, per: num(per.value) || 1, note: note.value.trim(), uses: d.uses || 0, ...(dthumb ? { photo: dthumb } : {}) };
       for (const x of 'kpfc') { if (ins[x].value === '') delete o[x]; else o[x] = num(ins[x].value); }
       const i = state.memory.findIndex(x => x.id === o.id); if (i >= 0) state.memory[i] = o; else state.memory.push(o);
       persist(); closeSheet(); renderDishes();

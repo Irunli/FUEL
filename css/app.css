@@ -387,3 +387,6 @@ body.chatting .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
 .mplus{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
 .mplus svg{width:19px;height:19px}
 .mealcard .row:first-of-type{border-top:1px solid var(--hair)}
+.aipanel{margin-top:14px}
+.aipanel .btnrow .btn{flex:none}
+.aipanel .preview{max-height:160px}
