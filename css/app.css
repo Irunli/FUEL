@@ -380,3 +380,10 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 
 .toast{bottom:calc(var(--tabbar-h) + 92px + env(safe-area-inset-bottom))}
 body.chatting .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
+.mealcard{margin:10px 0;padding:4px 14px 4px}
+.mhead{display:flex;align-items:center;justify-content:space-between;padding:8px 0 6px}
+.mhead .mt b{font-size:17px;letter-spacing:-.3px;margin-right:8px}
+.mhead .mt span{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mplus{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.mplus svg{width:19px;height:19px}
+.mealcard .row:first-of-type{border-top:1px solid var(--hair)}

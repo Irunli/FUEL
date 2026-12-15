@@ -1,8 +1,8 @@
-import * as store from './store.js?v=220';
-import * as ai from './ai.js?v=220';
-import { searchFoods } from './foods.js?v=220';
+import * as store from './store.js?v=230';
+import * as ai from './ai.js?v=230';
+import { searchFoods } from './foods.js?v=230';
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -113,20 +113,16 @@ function renderTrack() {
   }
   renderNudges(); renderQuick();
   const box = $('meals'); box.replaceChildren();
-  if (!items.length) {
-    const e = el('div', 'card glass emptyhero');
-    e.append(el('b', '', selected === localDate() ? 'Что сегодня ел?' : 'В этот день записей нет'),
-      el('p', '', 'Сфоткай тарелку или нажми 🎙 и расскажи: «на завтрак омлет из трёх яиц и капучино». Тренер сам разложит по приёмам и посчитает.'), el('div', 'arrow', '↓'));
-    box.append(e);
-  }
   for (const mt of MT_ORDER) {
-    const list = items.filter(m => (m.meal || 'snack') === mt); if (!list.length) continue;
-    const g2 = el('div', 'mealgroup'), head = el('div', 'gh');
-    head.append(el('b', '', MT[mt]), el('span', '', Math.round(sum(list).k) + ' ккал')); g2.append(head);
-    const card = el('div', 'card tight glass'); card.style.margin = '0';
+    const list = items.filter(m => (m.meal || 'snack') === mt);
+    const card = el('div', 'card tight glass mealcard'), head = el('div', 'mhead');
+    const ttl = el('div', 'mt'); ttl.append(el('b', '', MT[mt]), el('span', '', list.length ? Math.round(sum(list).k) + ' ккал' : ''));
+    const plus = btn('mplus', '', () => openManual('', mt)); plus.innerHTML = '<svg><use href="#i-plus"/></svg>'; plus.setAttribute('aria-label', 'Добавить в ' + MT[mt].toLowerCase());
+    head.append(ttl, plus); card.append(head);
     for (const m of list) card.append(mealRow(m, () => openMealEdit(m.id)));
-    g2.append(card); box.append(g2);
+    box.append(card);
   }
+  if (!items.length) box.append(el('p', 'note center', 'Сфоткай или надиктуй внизу — тренер сам разложит по приёмам. Или жми ＋ у нужного приёма.'));
   const chat = state.chats[selected] || [], last = [...chat].reverse().find(x => x.role === 'ai' && !x.error);
   $('chatLink').hidden = !chat.length;
   $('chatLinkText').textContent = last ? last.text : 'Чат с тренером';
@@ -168,7 +164,8 @@ function renderQuick() {
   for (const d of dishes) {
     const q = d.lastQty ?? d.per, kk = Math.round(d.k * q / (d.per || 1));
     const c = btn('chip glass', '＋ ' + d.name + ' '); c.append(el('small', '', kk + ''));
-    c.onclick = () => { const id = addFromDish(d, q); toast(`${d.name} · ${kk} ккал`, { action: 'Отменить', fn: () => removeMeal(id) }); };
+    const byWeight = d.unit === 'г' || d.unit === 'мл';
+    c.onclick = byWeight ? () => portionForm({ ...d, kind: 'dish' }, null) : () => { const id = addFromDish(d, q); toast(`${d.name} · ${kk} ккал`, { action: 'Отменить', fn: () => removeMeal(id) }); };
     row.append(c);
   }
   row.hidden = !row.children.length;
@@ -212,17 +209,20 @@ function syncComposer() {
 }
 msg.addEventListener('input', syncComposer);
 msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFromComposer(); } });
-$('photoIn').addEventListener('change', async e => {
-  const files = [...e.target.files].slice(0, 4 - comp.images.length); e.target.value = '';
+$('photoIn').addEventListener('change', e => { addPhotos([...e.target.files]); e.target.value = ''; });
+async function addPhotos(list) {
+  closeSheet();
+  const files = list.slice(0, 4 - comp.images.length);
   for (const f of files) { try { comp.images.push(await compress(f, 1280, .74)); } catch { toast('Не удалось открыть фото'); } }
   syncComposer();
   if (comp.images.length && !msg.value.trim()) toast(ai.aiReady() ? 'Добавь голосом или текстом, что это, или сразу отправь' : 'Фото добавлено');
-});
+}
 $('sendBtn').addEventListener('click', () => sendFromComposer());
 $('micBtn').addEventListener('click', toggleMic);
 function sendFromComposer(extraText = '') {
-  const text = [msg.value.trim(), extraText.trim()].filter(Boolean).join(' ');
+  let text = [msg.value.trim(), extraText.trim()].filter(Boolean).join(' ');
   if (!text && !comp.images.length) return;
+  if (comp.mealHint) { text = `(${MT[comp.mealHint]}) ` + text; comp.mealHint = null; }
   const images = comp.images.splice(0); msg.value = ''; syncComposer(); msg.blur();
   send({ text, images });
 }
@@ -375,6 +375,8 @@ function undoTurn(m) {
 // Offline / no-AI turn: match the user's own dishes.
 function stem(s) { return s.toLowerCase().replace(/[^a-zа-яё0-9 ]/gi, ' ').split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, Math.max(4, w.length - 2))); }
 function localTurn(text, images) {
+  const hint = Object.entries(MT).find(([, v]) => text.startsWith(`(${v}) `));
+  if (hint) text = text.slice(hint[1].length + 3);
   if (!text) return { reply: 'Чтобы считать по фото, нужен AI (⚙ → Тренер). Пока добавь через ＋ или напиши, что это, словами из «Моих блюд».', ops: [] };
   const parts = text.split(/[,;\n+]|\sи\s/i).map(s => s.trim()).filter(Boolean);
   const pool = state.memory.filter(m => Number.isFinite(m.k)); const ops = [], missing = [];
@@ -385,7 +387,7 @@ function localTurn(text, images) {
     const g = low.match(/(\d+(?:[.,]\d+)?)\s*(?:грамм[а-яё]*|гр?|мл)(?![а-яё])/i), n = low.match(/(?:^|\s|×|x|х)(\d+(?:[.,]\d+)?)(?!\s*(?:\d|[.,]\d|г(?:р|рамм[а-яё]*)?(?![а-яё])|мл))/i);
     const q = unit === 'г' || unit === 'мл' ? (g ? num(g[1]) : d.lastQty ?? per) : n ? num(n[1]) : /(^|\s)дв[аеу](?![а-яё])/.test(low) ? 2 : /(^|\s)три(?![а-яё])/.test(low) ? 3 : 1;
     const f = q / per; d.uses = (d.uses || 0) + 1; d.lastQty = q; d.lastUsed = Date.now();
-    ops.push({ op: 'add', id: null, meal: { name: d.name + (unit === 'г' || unit === 'мл' ? ` · ${fmt(q)} ${unit}` : q !== 1 ? ` × ${fmt(q)}` : ''), meal: store.mealTypeByTime(), items: [], k: d.k * f, p: d.p * f, f: d.f * f, c: d.c * f, confidence: 'high', note: '' } });
+    ops.push({ op: 'add', id: null, meal: { name: d.name + (unit === 'г' || unit === 'мл' ? ` · ${fmt(q)} ${unit}` : q !== 1 ? ` × ${fmt(q)}` : ''), meal: hint ? hint[0] : store.mealTypeByTime(), items: [], k: d.k * f, p: d.p * f, f: d.f * f, c: d.c * f, confidence: 'high', note: '' } });
   }
   const reply = ops.length ? `Записал по твоим блюдам: ${ops.length}.` + (missing.length ? ` Не знаю: ${missing.join(', ')} — добавь через ＋ или подключи AI.` : '')
     : `Не нашёл в «Моих блюдах»: ${missing.join(', ')}. Добавь через ＋ — или подключи AI в ⚙, и я буду понимать любую еду.`;
@@ -393,13 +395,22 @@ function localTurn(text, images) {
 }
 
 // ---------- MANUAL ADD (for those who know what they want) ----------
-let searchCtl = null, searchTimer = null;
-function openManual(prefill) {
-  sheet('Добавить', c => {
+let searchCtl = null, searchTimer = null, manualMeal = null;
+function openManual(prefill, meal) {
+  sheet(meal ? MT[meal] : 'Добавить', c => {
+    if (meal) {
+      const fast = el('div', 'btnrow'); fast.style.marginBottom = '10px';
+      const ph = el('label', 'btn tinted'); ph.innerHTML = '<svg width="20" height="20"><use href="#i-camera"/></svg>'; ph.append(' Фото');
+      const pin = inp('file', null, { accept: 'image/*', multiple: true, className: 'vh' }); ph.append(pin);
+      pin.addEventListener('change', e => { comp.mealHint = meal; addPhotos([...e.target.files]); });
+      const vo = btn('btn tinted', '', () => { comp.mealHint = meal; closeSheet(); toggleMic(); }); vo.innerHTML = '<svg width="20" height="20"><use href="#i-mic"/></svg>'; vo.append(' Голосом');
+      fast.append(ph, vo); c.append(fast);
+    }
     const row = el('div', 'srch'); const q = inp('search', prefill || '', { placeholder: 'Блюдо, продукт или штрихкод', enterKeyHint: 'search', autocomplete: 'off' });
     row.append(q); c.append(row);
     const res = el('div'); c.append(res);
-    const manual = btn('btn ghost block', 'Ввести КБЖУ вручную', () => manualForm(q.value)); manual.style.marginTop = '14px'; c.append(manual);
+    const manual = btn('btn ghost block', 'Ввести КБЖУ вручную', () => manualForm(q.value, meal)); manual.style.marginTop = '14px'; c.append(manual);
+    manualMeal = meal || null;
     const draw = () => renderSearch(res, q.value.trim());
     q.addEventListener('input', () => { clearTimeout(searchTimer); renderSearch(res, q.value.trim(), false); searchTimer = setTimeout(draw, 450); });
     q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); draw(); } });
@@ -436,10 +447,11 @@ function resultRow(it) {
   const n = el('div', 'rowmain'); n.append(el('b', '', it.name), el('small', '', [it.brand, `${Math.round(it.k)} ккал · Б${fmt(it.p)} Ж${fmt(it.f)} У${fmt(it.c)} на ${it.per} ${it.unit}`, it.kind === 'dish' && it.uses ? `${it.uses} ${plural(it.uses, 'раз', 'раза', 'раз')}` : ''].filter(Boolean).join(' · ')));
   r.append(n, el('span', 'chev', '›')); r.onclick = () => portionForm(it); return r;
 }
-function portionForm(it) {
+function portionForm(it, meal) {
+  if (meal !== undefined) manualMeal = meal;
   sheet(it.name, c => {
     const per = it.per || 1, unit = it.unit || 'порция', isW = unit === 'г' || unit === 'мл';
-    c.append(btn('link', '‹ Поиск', () => openManual()));
+    c.append(btn('link', '‹ Поиск', () => openManual('', manualMeal)));
     c.append(el('p', 'note', `${Math.round(it.k)} ккал · Б ${fmt(it.p)} · Ж ${fmt(it.f)} · У ${fmt(it.c)} на ${per} ${unit}` + (it.brand ? ` · ${it.brand}` : '')));
     const q = inp('number', it.lastQty ?? (isW ? (it.serving || per) : 1), { min: 0, id: 'pqty' });
     const qrow = el('div', 'qty'); qrow.append(q, el('span', 'unit', isW ? unit : unit === 'порция' ? 'порц.' : unit));
@@ -447,7 +459,7 @@ function portionForm(it) {
     const presets = isW ? [...new Set([50, 100, 150, 200, 250, it.serving].filter(Boolean))] : [0.5, 1, 1.5, 2, 3];
     const qc = el('div', 'qchips'); for (const v of presets) qc.append(btn('', String(v), () => { q.value = v; upd(); })); c.append(qc);
     const pv = el('div', 'preview4'); c.append(pv);
-    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), store.mealTypeByTime()); mt.style.marginTop = '4px'; c.append(mt);
+    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), manualMeal || store.mealTypeByTime()); mt.style.marginTop = '4px'; c.append(mt);
     let save = null;
     if (it.kind !== 'dish') { const l = el('label', 'check'); save = inp('checkbox'); l.append(save, ' Сохранить в «Мои блюда»'); c.append(l); }
     const upd = () => { const f = num(q.value) / per; pv.replaceChildren(); for (const [x, n] of [['k', 'ккал'], ['p', 'белки'], ['f', 'жиры'], ['c', 'углев.']]) { const d = el('div'); d.append(el('b', '', String(x === 'k' ? Math.round(it[x] * f) : fmt(it[x] * f))), el('small', '', n)); pv.append(d); } };
@@ -463,14 +475,14 @@ function portionForm(it) {
     add.style.marginTop = '14px'; c.append(add);
   });
 }
-function manualForm(name = '') {
+function manualForm(name = '', meal) {
   sheet('Вручную', c => {
-    c.append(btn('link', '‹ Поиск', () => openManual()));
+    c.append(btn('link', '‹ Поиск', () => openManual('', meal)));
     const n = inp('text', name, { placeholder: 'Название', id: 'mn' }); c.append(field('Название', n));
     const g = el('div', 'grid4'); const ins = {};
     for (const [x, l] of [['k', 'Ккал'], ['p', 'Белки'], ['f', 'Жиры'], ['c', 'Углев.']]) { ins[x] = inp('number', '', { min: 0, id: 'm' + x }); g.append(field(l, ins[x])); }
     c.append(g);
-    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), store.mealTypeByTime()); mt.style.marginTop = '12px'; c.append(mt);
+    const mt = seg(MT_ORDER.map(x => [x, MT[x]]), meal || store.mealTypeByTime()); mt.style.marginTop = '12px'; c.append(mt);
     const l = el('label', 'check'); const save = inp('checkbox'); l.append(save, ' Сохранить в «Мои блюда»'); c.append(l);
     c.append(btn('btn primary block', 'Добавить', () => {
       if (!n.value.trim() || ins.k.value === '') return toast('Нужны название и калории');
@@ -550,7 +562,7 @@ function renderDishes() {
     const r = el('div', 'row'); const t = el('div', 'rowmain');
     t.append(el('b', '', d.name), el('small', '', Number.isFinite(d.k) ? `${Math.round(d.k)} ккал · Б${fmt(d.p)} Ж${fmt(d.f)} У${fmt(d.c)} · на ${d.per} ${d.unit}${d.uses ? ` · ${d.uses} ${plural(d.uses, 'раз', 'раза', 'раз')}` : ''}` : 'без КБЖУ'));
     t.style.cursor = 'pointer'; t.onclick = () => openDish(d.id); r.append(t);
-    if (Number.isFinite(d.k)) r.append(btn('btn tinted sm', '＋', () => portionForm({ ...d, kind: 'dish' })));
+    if (Number.isFinite(d.k)) r.append(btn('btn tinted sm', '＋', () => portionForm({ ...d, kind: 'dish' }, null)));
     box.append(r);
   }
 }
