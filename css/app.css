@@ -435,7 +435,8 @@ body.chathome.kb .msgs{padding-bottom:96px}
 .swipe:last-child{border:0}
 .mealcard .swipe:first-of-type{border-top:1px solid var(--hair)}
 .swipe .row{border:0;background:transparent;position:relative;z-index:1;touch-action:pan-y;will-change:transform}
-.swipe .swdel{position:absolute;inset:6px 0 6px auto;width:88px;border-radius:16px;background:var(--danger);color:#fff;font-weight:650;font-size:14px}
+.swipe .swdel{opacity:0;visibility:hidden;transition:opacity .15s;position:absolute;inset:6px 0 6px auto;width:88px;border-radius:16px;background:var(--danger);color:#fff;font-weight:650;font-size:14px}
 .swipe.gone{transition:max-height .2s ease,opacity .2s;max-height:0!important;opacity:0}
 .swipe{max-height:120px}
 #page-track{padding-bottom:calc(var(--tabbar-h) + 130px + env(safe-area-inset-bottom))}
+.swipe.act .swdel{visibility:visible}

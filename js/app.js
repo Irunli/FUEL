@@ -1,8 +1,8 @@
-import * as store from './store.js?v=251';
-import * as ai from './ai.js?v=251';
-import { searchFoods } from './foods.js?v=251';
+import * as store from './store.js?v=252';
+import * as ai from './ai.js?v=252';
+import { searchFoods } from './foods.js?v=252';
 
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -150,7 +150,10 @@ function swipeable(row, onDelete) {
   const w = el('div', 'swipe'); const del = btn('swdel', 'Удалить', () => { w.classList.add('gone'); setTimeout(onDelete, 180); });
   w.append(del, row);
   let x0 = 0, y0 = 0, dx = 0, base = 0, drag = false, decided = false, moved = false;
-  const set = (v, anim) => { row.style.transition = anim ? 'transform .22s cubic-bezier(.2,.9,.25,1)' : 'none'; row.style.transform = v ? `translateX(${v}px)` : ''; };
+  const set = (v, anim) => {
+    row.style.transition = anim ? 'transform .22s cubic-bezier(.2,.9,.25,1)' : 'none'; row.style.transform = v ? `translateX(${v}px)` : '';
+    del.style.opacity = Math.min(1, Math.max(0, -v / 70)); w.classList.toggle('act', v < 0);
+  };
   const close = () => { set(0, true); base = 0; if (openSwipe === close) openSwipe = null; };
   row.addEventListener('touchstart', e => { if (openSwipe && openSwipe !== close) openSwipe(); const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; drag = false; decided = false; moved = false; }, { passive: true });
   row.addEventListener('touchmove', e => {
