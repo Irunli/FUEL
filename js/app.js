@@ -1,8 +1,8 @@
-import * as store from './store.js?v=240';
-import * as ai from './ai.js?v=240';
-import { searchFoods } from './foods.js?v=240';
+import * as store from './store.js?v=241';
+import * as ai from './ai.js?v=241';
+import { searchFoods } from './foods.js?v=241';
 
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -358,7 +358,20 @@ function applyOps(date, ops, images) {
   const day = (state.days[date] ||= []);
   const clean = m => { const o = {}; for (const x of 'kpfc') o[x] = fmt(Math.max(0, Number(m?.[x]) || 0)); return o; };
   for (const op of ops) {
-    if (op.op === 'add' && op.meal) {
+    if (op.op === 'add' && op.meal && (op.meal.items || []).length > 1 && /,|\s(и|плюс|\+)\s/i.test(op.meal.name || '')) {
+      // several dishes in one message → separate diary entries, each editable by weight
+      const m = op.meal, mt = MT[m.meal] ? m.meal : store.mealTypeByTime(), group = uid(), t = Date.now();
+      m.items.slice(0, 20).forEach((it, i) => {
+        const v = clean(it), g = Number(it.grams) > 0 ? fmt(Number(it.grams)) : null;
+        const nm = String(it.name || 'Еда').slice(0, 120); const name = nm.charAt(0).toUpperCase() + nm.slice(1);
+        const entry = { id: uid(), t: t + i, name, meal: mt, ...v, group,
+          note: i === 0 ? (m.note || '') : '', conf: m.confidence || 'medium', approx: m.confidence !== 'high', source: 'ai',
+          base: g ? { name, unit: 'г', per: g, ...v } : { name, unit: 'порция', per: 1, ...v }, qty: g || 1 };
+        if (images.length) { entry.photo = images[0].thumb; entry.photoMid = images[0].mid || images[0].full; }
+        day.push(entry); out.push({ op: 'add', id: entry.id, name: entry.name, meal: entry.meal, k: entry.k });
+      });
+      photoUsed = true;
+    } else if (op.op === 'add' && op.meal) {
       const m = op.meal, v = clean(m);
       const entry = { id: uid(), t: Date.now(), name: String(m.name || 'Еда').slice(0, 120), meal: MT[m.meal] ? m.meal : store.mealTypeByTime(), ...v,
         items: (m.items || []).slice(0, 20).map(it => ({ name: String(it.name).slice(0, 80), grams: it.grams ?? null, ...clean(it) })),
