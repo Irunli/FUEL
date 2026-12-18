@@ -6,7 +6,7 @@
   --accent:#2f6bff;--accent-ink:#fff;
   --p:#2f6bff;--f:#ff9f2e;--c:#23b07d;
   --danger:#e5484d;
-  --glass:rgba(255,255,255,.55);
+  --glass:rgba(255,255,255,.55);--glass-solid:rgba(255,255,255,.8);--sheen:rgba(255,255,255,.55);
   --glass-strong:rgba(255,255,255,.72);
   --glass-soft:rgba(255,255,255,.38);
   --stroke:rgba(255,255,255,.75);
@@ -23,7 +23,7 @@
   :root{
     --bg:#06080d;--ink:#f2f5fb;--ink2:#c3cad8;--muted:#8a93a6;
     --accent:#4d84ff;
-    --glass:rgba(40,46,60,.48);--glass-strong:rgba(44,50,66,.7);--glass-soft:rgba(60,68,86,.32);
+    --glass:rgba(40,46,60,.5);--glass-solid:rgba(30,35,47,.86);--sheen:rgba(255,255,255,.06);--glass-strong:rgba(44,50,66,.7);--glass-soft:rgba(60,68,86,.32);
     --stroke:rgba(255,255,255,.14);--stroke-in:rgba(255,255,255,.22);
     --hair:rgba(255,255,255,.08);
     --shadow:0 1px 1px rgba(0,0,0,.3),0 14px 36px -10px rgba(0,0,0,.6);
@@ -41,7 +41,7 @@ button{cursor:pointer;border:0;background:none;padding:0;touch-action:manipulati
 [hidden]{display:none!important}
 
 /* ambient light behind glass */
-.ambient{position:fixed;inset:-20vh -20vw;z-index:-1;pointer-events:none;filter:blur(60px) saturate(140%);opacity:.9}
+.ambient{position:fixed;inset:-20vh -20vw;z-index:-1;pointer-events:none;opacity:.9;transform:translateZ(0)}
 .ambient i{position:absolute;border-radius:50%}
 .ambient i:nth-child(1){width:60vmax;height:60vmax;left:-10vmax;top:-18vmax;background:radial-gradient(circle,#8fb4ff 0,transparent 65%)}
 .ambient i:nth-child(2){width:55vmax;height:55vmax;right:-15vmax;top:20vh;background:radial-gradient(circle,#ffd3a6 0,transparent 62%)}
@@ -54,10 +54,10 @@ button{cursor:pointer;border:0;background:none;padding:0;touch-action:manipulati
 }
 
 /* glass primitive */
-.glass{background:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+.glass{background:var(--glass-solid);background-image:linear-gradient(160deg,var(--sheen),transparent 42%);
   border:1px solid var(--stroke);box-shadow:var(--shadow),inset 0 1px 0 var(--stroke-in);position:relative}
-.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:linear-gradient(160deg,rgba(255,255,255,.35),rgba(255,255,255,0) 38%);mix-blend-mode:soft-light}
+/* real blur only on a few fixed layers — blur on every scrolling card made iPhone scrolling heavy */
+.tabbar.glass,.dock.glass,.chathead.glass,.mini.glass,.sheetbody.glass,.toast.glass{background-color:var(--glass);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
 
 main{max-width:520px;margin:0 auto;padding:4px 16px}
 .topbar{display:flex;align-items:center;justify-content:space-between;padding:6px 4px 14px}
@@ -390,3 +390,23 @@ body.chatting .toast{bottom:calc(84px + env(safe-area-inset-bottom))}
 .aipanel{margin-top:14px}
 .aipanel .btnrow .btn{flex:none}
 .aipanel .preview{max-height:160px}
+
+/* compact day summary */
+.mini{position:fixed;z-index:19;top:calc(env(safe-area-inset-top) + 6px);left:max(12px,calc(50% - 260px));right:max(12px,calc(50% - 260px));
+  display:flex;align-items:center;gap:10px;border-radius:999px;padding:7px 14px 7px 8px;text-align:left;animation:drop .2s ease}
+@keyframes drop{from{transform:translateY(-12px);opacity:0}to{transform:none;opacity:1}}
+.mini .mring{width:34px;height:34px;flex:none}
+.mini .mtext{flex:1;min-width:0;line-height:1.2}
+.mini .mtext b{display:block;font-size:14.5px;font-variant-numeric:tabular-nums}
+.mini .mtext small{display:block;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini .mrem{font-weight:700;font-size:14px;color:var(--accent);font-variant-numeric:tabular-nums}
+/* keyboard open: dock sits on the keyboard, tab bar hides */
+body.kb .tabbar{transform:translateY(140%);opacity:0;pointer-events:none}
+body.kb .dock{transition:none}
+body.chatting{overflow:hidden}
+/* sticky bottom actions in sheets (thumb zone) */
+.sheetfoot{position:sticky;bottom:calc(-22px - env(safe-area-inset-bottom));margin:16px -18px calc(-22px - env(safe-area-inset-bottom));padding:12px 18px calc(16px + env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,var(--glass-solid) 30%);z-index:2}
+.sheetfoot .btn{min-height:52px;font-size:16px}
+.bub .pics img{cursor:pointer}
+.typing{vertical-align:middle}

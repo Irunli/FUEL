@@ -1,8 +1,8 @@
-import * as store from './store.js?v=231';
-import * as ai from './ai.js?v=231';
-import { searchFoods } from './foods.js?v=231';
+import * as store from './store.js?v=240';
+import * as ai from './ai.js?v=240';
+import { searchFoods } from './foods.js?v=240';
 
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -64,7 +64,7 @@ async function compress(file, max, q) {
   const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
   const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
   const draw = m => { const s = Math.min(1, m / Math.max(im.width, im.height)); const cv = document.createElement('canvas'); cv.width = Math.round(im.width * s); cv.height = Math.round(im.height * s); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', q); };
-  return { full: draw(max), thumb: draw(360) };
+  return { full: draw(max), mid: draw(Math.min(max, 900)), thumb: draw(360) };
 }
 
 // ---------- navigation ----------
@@ -77,6 +77,7 @@ function go(page, { push = true } = {}) {
   for (const p of PAGES) $('page-' + p).hidden = p !== page;
   document.querySelectorAll('.tabbar [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === page));
   $('dock').hidden = page !== 'track';
+  if (page !== 'track') $('mini').hidden = true;
   if (push && location.hash.slice(1) !== page) history.replaceState(null, '', '#' + page);
   renderPage(page);
   scrollTo(0, 0);
@@ -111,6 +112,10 @@ function renderTrack() {
     const b = el('strong', '', Math.round(s[key]) + ' '); b.append(el('small', '', '/ ' + g[key] + ' г')); a.append(b);
     const t = el('div', 'track'), f = el('i'); f.style.width = Math.min(100, s[key] / g[key] * 100) + '%'; f.style.background = color; t.append(f); a.append(t); mac.append(a);
   }
+  $('miniK').textContent = `${Math.round(s.k)} / ${g.k} ккал`;
+  $('miniM').textContent = `Б ${Math.round(s.p)}/${g.p} · Ж ${Math.round(s.f)}/${g.f} · У ${Math.round(s.c)}/${g.c}`;
+  $('miniR').textContent = over ? `+${Math.round(s.k - g.k)}` : `−${Math.round(g.k - s.k)}`;
+  $('miniRing').setAttribute('stroke-dasharray', `${Math.min(s.k / g.k, 1) * 94.2} 94.2`);
   renderNudges(); renderQuick();
   const box = $('meals'); box.replaceChildren();
   for (const mt of MT_ORDER) {
@@ -208,12 +213,13 @@ function syncComposer() {
   msg.style.height = 'auto'; msg.style.height = Math.min(132, msg.scrollHeight) + 'px';
 }
 msg.addEventListener('input', syncComposer);
+msg.addEventListener('focus', () => { if ($('chat').hidden) openChat(); });
 msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendFromComposer(); } });
 $('photoIn').addEventListener('change', e => { addPhotos([...e.target.files]); e.target.value = ''; });
 async function addPhotos(list) {
   closeSheet();
   const files = list.slice(0, 4 - comp.images.length);
-  for (const f of files) { try { comp.images.push(await compress(f, 1280, .74)); } catch { toast('Не удалось открыть фото'); } }
+  for (const f of files) { try { comp.images.push(await compress(f, 1536, .85)); } catch { toast('Не удалось открыть фото'); } }
   syncComposer();
   if (comp.images.length && !msg.value.trim()) toast(ai.aiReady() ? 'Добавь голосом или текстом, что это, или сразу отправь' : 'Фото добавлено');
 }
@@ -223,15 +229,19 @@ function sendFromComposer(extraText = '') {
   let text = [msg.value.trim(), extraText.trim()].filter(Boolean).join(' ');
   if (!text && !comp.images.length) return;
   if (comp.mealHint) { text = `(${MT[comp.mealHint]}) ` + text; comp.mealHint = null; }
-  const images = comp.images.splice(0); msg.value = ''; syncComposer(); msg.blur();
+  const images = comp.images.splice(0); msg.value = ''; syncComposer();
   send({ text, images });
 }
 async function toggleMic() {
+  if (comp.starting) return;
   if (comp.recorder) return stopRecording(true);
   if (comp.dictation) { comp.dictation.stop(); return; }
   if (ai.aiReady() && ai.canRecord()) {
-    try { comp.recorder = await ai.startRecording(); } catch { toast('Разреши доступ к микрофону в настройках Safari', { ms: 5000 }); return; }
-    setRecUI(true, 'Говори, что съел… потом ↑ — отправить');
+    setRecUI(true, 'Включаю микрофон…'); comp.starting = true;
+    try { comp.recorder = await ai.startRecording(); } catch { comp.starting = false; setRecUI(false); toast('Разреши доступ к микрофону в настройках Safari', { ms: 5000 }); return; }
+    comp.starting = false;
+    if (comp.cancelStart) { comp.cancelStart = false; comp.recorder.cancel(); comp.recorder = null; setRecUI(false); return; }
+    $('recHint').textContent = 'Говори, что съел… потом ↑ — отправить';
     const t0 = Date.now(); comp.timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('recTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; if (s >= 120) stopRecording(true); }, 250);
     return;
   }
@@ -251,19 +261,21 @@ async function stopRecording(sendIt) {
   const rec = comp.recorder; if (!rec) return; comp.recorder = null; clearInterval(comp.timer);
   if (!sendIt) { rec.cancel(); setRecUI(false); return; }
   $('recHint').textContent = 'Расшифровываю…'; $('micBtn').disabled = true;
+  comp.busyLabel = 'Слушаю запись…'; comp.busy = true; if ($('chat').hidden) openChat(); else renderChat();
   try {
     const blob = await rec.stop();
     const { text } = await ai.transcribe(blob);
+    comp.busy = false; comp.busyLabel = '';
     setRecUI(false);
     if (!text) throw new Error('Не расслышал. Попробуй ещё раз');
     sendFromComposer(text);
-  } catch (e) { setRecUI(false); toast(e.message, { ms: 4500 }); }
+  } catch (e) { comp.busy = false; comp.busyLabel = ''; renderChat(); setRecUI(false); toast(e.message, { ms: 4500 }); }
   finally { $('micBtn').disabled = false; }
 }
 
 // ---------- COACH CHAT ----------
 function openChat() {
-  $('chat').hidden = false; document.body.classList.add('chatting'); $('dock').hidden = false;
+  $('chat').hidden = false; document.body.classList.add('chatting'); $('dock').hidden = false; $('mini').hidden = true;
   renderChat();
   if (location.hash !== '#chat') history.pushState(null, '', '#chat');
 }
@@ -283,12 +295,12 @@ function renderChat() {
       (ai.aiReady() ? '' : '\n\nAI ещё не подключён — пока понимаю только «Мои блюда». Подключение в ⚙ → Тренер.')));
   }
   for (const m of list) box.append(bubble(m));
-  if (comp.busy) { const b = el('div', 'bub ai glass'); b.append(el('div', 'typing')); b.firstChild.append(el('i'), el('i'), el('i')); box.append(b); }
+  if (comp.busy) { const b = el('div', 'bub ai glass'); const t = el('div', 'typing'); t.append(el('i'), el('i'), el('i')); b.append(t); b.append(el('span', 'small', ' ' + (comp.busyLabel || 'Считаю…'))); box.append(b); }
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
 }
 function bubble(m) {
   const b = el('div', 'bub ' + (m.role === 'user' ? 'me' : 'ai glass'));
-  if (m.pics?.length) { const g = el('div', 'pics'); for (const p of m.pics) { const i = el('img'); i.src = p; i.alt = ''; g.append(i); } b.append(g); if (!m.text) b.classList.add('onlypic'); }
+  if (m.pics?.length) { const g = el('div', 'pics'); for (const p of m.pics) { const i = el('img'); i.src = p; i.alt = ''; i.onclick = () => photoActions(p); g.append(i); } b.append(g); if (!m.text) b.classList.add('onlypic'); }
   if (m.text) b.append(document.createTextNode(m.text));
   if (m.role === 'ai') {
     for (const o of m.ops || []) {
@@ -300,7 +312,9 @@ function bubble(m) {
     }
     if (m.ops?.length) { const s = sum(dayMeals()); b.append(el('div', 'daytot', `За день: ${Math.round(s.k)} из ${state.goals.k} ккал · белок ${Math.round(s.p)} из ${state.goals.p} г`)); }
     const acts = el('div', 'bubacts');
-    if (undoMap.has(m.id) && !m.undone) acts.append(btn('link', 'Отменить', () => undoTurn(m)));
+    const u = undoMap.get(m.id);
+    if (u && !m.undone) acts.append(btn('link', 'Отменить', () => undoTurn(m)));
+    if (u && m.undone) acts.append(btn('link', 'Вернуть', () => redoTurn(m)));
     if (m.error) acts.append(btn('link', 'Повторить', () => retryLast()));
     if (acts.children.length) b.append(acts);
   }
@@ -309,7 +323,7 @@ function bubble(m) {
 function chatPush(m) { (state.chats[selected] ||= []).push({ id: uid(), t: Date.now(), ...m }); persist(); return state.chats[selected].at(-1); }
 async function send({ text, images }) {
   const date = selected;
-  chatPush({ role: 'user', text, pics: images.map(i => i.thumb) });
+  chatPush({ role: 'user', text, pics: images.map(i => i.mid || i.full) });
   comp.busy = true; openChat();
   try {
     let res;
@@ -337,7 +351,7 @@ function retryLast() {
   if (!lastUser) return;
   state.chats[selected] = list.filter(x => !(x.role === 'ai' && x.error && x.t > lastUser.t));
   state.chats[selected] = state.chats[selected].filter(x => x !== lastUser);
-  send({ text: lastUser.text, images: (lastUser.pics || []).map(p => ({ thumb: p, full: p })) });
+  send({ text: lastUser.text, images: (lastUser.pics || []).map(p => ({ thumb: p, mid: p, full: p })) });
 }
 function applyOps(date, ops, images) {
   const out = []; let photoUsed = false;
@@ -350,7 +364,7 @@ function applyOps(date, ops, images) {
         items: (m.items || []).slice(0, 20).map(it => ({ name: String(it.name).slice(0, 80), grams: it.grams ?? null, ...clean(it) })),
         note: m.note || '', conf: m.confidence || 'medium', approx: m.confidence !== 'high', source: 'ai',
         base: { name: String(m.name || 'Еда'), unit: 'порция', per: 1, ...v }, qty: 1 };
-      if (images.length && !photoUsed) { entry.photo = images[0].thumb; photoUsed = true; }
+      if (images.length && !photoUsed) { entry.photo = images[0].thumb; entry.photoMid = images[0].mid || images[0].full; photoUsed = true; }
       day.push(entry); out.push({ op: 'add', id: entry.id, name: entry.name, meal: entry.meal, k: entry.k });
     } else if (op.op === 'update' && op.id && op.meal) {
       const e = day.find(x => x.id === op.id); if (!e) continue;
@@ -369,9 +383,33 @@ function applyOps(date, ops, images) {
 }
 function undoTurn(m) {
   const u = undoMap.get(m.id); if (!u) return;
-  state.days[u.date] = u.prev; if (!u.prev.length) delete state.days[u.date];
-  m.undone = true; undoMap.delete(m.id); m.text += '\n(отменено)';
-  persist(); renderChat(); renderTrack();
+  u.next = structuredClone(state.days[u.date] || []);
+  state.days[u.date] = structuredClone(u.prev); if (!u.prev.length) delete state.days[u.date];
+  m.undone = true; persist(); renderChat(); renderTrack(); toast('Отменено. Можно вернуть');
+}
+function redoTurn(m) {
+  const u = undoMap.get(m.id); if (!u?.next) return;
+  state.days[u.date] = structuredClone(u.next); if (!u.next.length) delete state.days[u.date];
+  m.undone = false; persist(); renderChat(); renderTrack(); toast('Вернул');
+}
+function dataUrlToFile(url, name) {
+  const [h, b] = url.split(','); const mime = (h.match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+  const bin = atob(b); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new File([u8], name, { type: mime });
+}
+async function savePhoto(url) {
+  const f = dataUrlToFile(url, 'fuel-' + Date.now() + '.jpg');
+  if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a'); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+}
+function photoActions(url) {
+  sheet('Фото', c => {
+    const im = el('img', 'preview'); im.src = url; im.alt = ''; im.style.maxHeight = '50vh'; im.style.objectFit = 'contain'; c.append(im);
+    const row = el('div', 'btnrow'); row.style.marginTop = '12px';
+    row.append(btn('btn primary', 'Отправить снова', () => { comp.images.push({ full: url, mid: url, thumb: url }); syncComposer(); closeSheet(); if ($('chat').hidden) openChat(); toast('Фото в сообщении. Допиши или отправь'); }));
+    row.append(btn('btn ghost', 'Сохранить на телефон', () => savePhoto(url)));
+    c.append(row);
+  });
 }
 // Offline / no-AI turn: match the user's own dishes.
 function stem(s) { return s.toLowerCase().replace(/[^a-zа-яё0-9 ]/gi, ' ').split(/\s+/).filter(w => w.length > 2).map(w => w.slice(0, Math.max(4, w.length - 2))); }
@@ -399,24 +437,26 @@ function localTurn(text, images) {
 let searchCtl = null, searchTimer = null, manualMeal = null;
 function openManual(prefill, meal) {
   sheet(meal ? MT[meal] : 'Добавить', c => {
+    let fast = null;
     if (meal) {
-      const fast = el('div', 'btnrow'); fast.style.marginBottom = '10px';
+      fast = el('div', 'btnrow sheetfoot');
       const ph = el('label', 'btn tinted'); ph.innerHTML = '<svg width="20" height="20"><use href="#i-camera"/></svg>'; ph.append(' Фото');
       const pin = inp('file', null, { accept: 'image/*', multiple: true, className: 'vh' }); ph.append(pin);
       pin.addEventListener('change', e => { comp.mealHint = meal; addPhotos([...e.target.files]); });
       const vo = btn('btn tinted', '', () => { comp.mealHint = meal; closeSheet(); toggleMic(); }); vo.innerHTML = '<svg width="20" height="20"><use href="#i-mic"/></svg>'; vo.append(' Голосом');
-      fast.append(ph, vo); c.append(fast);
+      fast.append(ph, vo);
     }
     const row = el('div', 'srch'); const q = inp('search', prefill || '', { placeholder: 'Блюдо, продукт или штрихкод', enterKeyHint: 'search', autocomplete: 'off' });
     row.append(q); c.append(row);
     const res = el('div'); c.append(res);
     const manual = btn('btn ghost block', 'Ввести КБЖУ вручную', () => manualForm(q.value, meal)); manual.style.marginTop = '14px'; c.append(manual);
+    if (fast) c.append(fast);
     manualMeal = meal || null;
     const draw = () => renderSearch(res, q.value.trim());
     q.addEventListener('input', () => { clearTimeout(searchTimer); renderSearch(res, q.value.trim(), false); searchTimer = setTimeout(draw, 450); });
     q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(searchTimer); draw(); } });
     renderSearch(res, q.value.trim(), !!prefill);
-    setTimeout(() => q.focus({ preventScroll: true }), 250);
+    if (!meal) setTimeout(() => q.focus({ preventScroll: true }), 250);
   });
 }
 async function renderSearch(box, q, remote = true) {
@@ -500,7 +540,7 @@ function manualForm(name = '', meal) {
 function openMealEdit(id) {
   const m = dayMeals().find(x => x.id === id); if (!m) return;
   sheet('Запись', c => {
-    if (m.photo) { const im = el('img', 'preview'); im.src = m.photo; im.alt = ''; c.append(im); }
+    if (m.photo) { const im = el('img', 'preview'); im.src = m.photoMid || m.photo; im.alt = ''; im.onclick = () => photoActions(m.photoMid || m.photo); c.append(im); c.append(el('p', 'note center', 'Нажми на фото, чтобы сохранить его или отправить тренеру снова')); }
     const n = inp('text', m.name, { id: 'en' }); c.append(field('Название', n));
     const ins = {}; let q = null;
     if (m.base && (m.base.per || 1)) {
@@ -519,19 +559,24 @@ function openMealEdit(id) {
       p.append(ul); if (m.note) p.append(el('p', 'note', m.note)); c.append(p);
     }
     const row = el('div', 'btnrow'); row.style.marginTop = '14px';
-    row.append(btn('btn primary', 'Сохранить', () => {
+    row.append(btn('btn primary', 'Готово', () => {
       m.name = n.value.trim() || m.name; m.meal = mt.value; for (const x of 'kpfc') m[x] = num(ins[x].value);
       if (q && m.base) m.qty = num(q.value);
-      persist(); closeSheet(); renderPage(); if (!$('chat').hidden) renderChat(); toast('Сохранено');
+      persist(); closeSheet(); renderPage(); if (!$('chat').hidden) renderChat(); toast('Изменения сохранены');
     }));
-    row.append(btn('btn danger', 'Удалить', () => { closeSheet(); const snap = { ...m }; removeMeal(m.id); if (!$('chat').hidden) renderChat(); toast('Удалено', { action: 'Вернуть', fn: () => { state.days[selected] = [...dayMeals(), snap]; persist(); renderPage(); } }); }));
+    row.append(btn('btn danger', 'Удалить запись', () => {
+      if (!confirm(m.photo ? 'Удалить запись из дневника? Фото останется в чате с тренером.' : 'Удалить запись из дневника?')) return;
+      closeSheet(); const snap = { ...m }; removeMeal(m.id); if (!$('chat').hidden) renderChat();
+      toast('Удалено', { action: 'Вернуть', fn: () => { state.days[selected] = [...dayMeals(), snap]; persist(); renderPage(); if (!$('chat').hidden) renderChat(); } });
+    }));
     c.append(row);
-    if (!m.dishId) c.append(btn('btn ghost block', '★ Сохранить в «Мои блюда»', () => {
+    if (m.dishId) c.append(el('p', 'note center', '★ Это блюдо из «Моих блюд»'));
+    else c.append(el('p', 'note center', 'Ешь это часто? Запомни — появится кнопкой на экране «Сегодня» и будет добавляться в один тап.'));
+    if (!m.dishId) c.append(btn('btn ghost block', '★ Запомнить как моё блюдо', () => {
       const b = m.base || { unit: 'порция', per: 1, k: m.k, p: m.p, f: m.f, c: m.c };
       const d = { id: uid(), name: (b.name || m.name).replace(/ · .*$/, ''), unit: b.unit, per: b.per, k: fmt(b.k), p: fmt(b.p), f: fmt(b.f), c: fmt(b.c), note: '', uses: 1, lastQty: m.qty ?? b.per };
-      state.memory.push(d); m.dishId = d.id; persist(); closeSheet(); toast('Теперь это в «Моих блюдах»');
+      state.memory.push(d); m.dishId = d.id; persist(); closeSheet(); renderPage(); toast('Запомнил — кнопка появилась на «Сегодня»');
     }));
-    c.lastChild.style.marginTop = '8px';
   });
 }
 
@@ -991,8 +1036,8 @@ async function shareApp() {
 const ACTIONS = {
   'day-prev': () => { selected = shift(selected, -1); renderTrack(); },
   'day-next': () => { selected = shift(selected, 1); renderTrack(); },
-  'chat-open': openChat, 'chat-close': () => closeChat(), manual: () => openManual(),
-  'rec-cancel': () => { if (comp.recorder) stopRecording(false); if (comp.dictation) { comp.dictation.abort?.(); comp.dictation = null; setRecUI(false); } },
+  'chat-open': openChat, 'to-top': () => scrollTo({ top: 0, behavior: 'smooth' }), 'chat-close': () => closeChat(), manual: () => openManual(),
+  'rec-cancel': () => { if (comp.starting) { comp.cancelStart = true; } if (comp.recorder) stopRecording(false); if (comp.dictation) { comp.dictation.abort?.(); comp.dictation = null; setRecUI(false); } },
   'dish-new': () => openDish(), 'lab-new': () => openLabForm(), 'cost-new': () => openCost(),
   'ai-test': testAI, export: exportData, wipe: wipeAll, 'share-app': shareApp, 'health-paste': pasteHealth,
   'copy-tpl': async () => { try { await navigator.clipboard.writeText(HEALTH_TPL); toast('Шаблон скопирован'); } catch { window.prompt('Шаблон', HEALTH_TPL); } },
@@ -1009,6 +1054,27 @@ document.querySelectorAll('#periodSeg button').forEach(b => b.addEventListener('
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('chat').hidden && !$('sheet').open) closeChat(); });
 let lastToday = localDate();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && localDate() !== lastToday) { if (selected === lastToday) selected = localDate(); lastToday = localDate(); renderPage(); } });
+
+// ---------- compact header + keyboard (Telegram-like) ----------
+new IntersectionObserver(([e]) => { $('mini').hidden = e.isIntersecting || current() !== 'track' || !$('chat').hidden; }, { rootMargin: '-60px 0px 0px 0px' }).observe(document.querySelector('.summary'));
+const vv = window.visualViewport;
+function onViewport() {
+  if (!vv) return;
+  const kb = window.innerHeight - vv.height - vv.offsetTop;
+  const open = kb > 80 && document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
+  document.body.classList.toggle('kb', open);
+  const dock = $('dock'), chat = $('chat');
+  if (open && !$('sheet').open) {
+    dock.style.top = (vv.offsetTop + vv.height - dock.offsetHeight - 6) + 'px'; dock.style.bottom = 'auto';
+    chat.style.top = vv.offsetTop + 'px'; chat.style.height = vv.height + 'px'; chat.style.bottom = 'auto';
+    const box = $('msgs'); box.scrollTop = box.scrollHeight;
+  } else {
+    dock.style.top = ''; dock.style.bottom = ''; chat.style.top = ''; chat.style.height = ''; chat.style.bottom = '';
+  }
+}
+if (vv) { vv.addEventListener('resize', onViewport); vv.addEventListener('scroll', onViewport); }
+document.addEventListener('focusout', () => setTimeout(onViewport, 50));
+new ResizeObserver(() => { if (document.body.classList.contains('kb')) onViewport(); }).observe($('dock'));
 
 // ---------- boot ----------
 (async () => {
