@@ -1,7 +1,7 @@
 // Client side of the AI. Talks only to the user's own server (worker/), which holds the OpenAI key:
 // OpenAI does not accept requests straight from a browser.
 //   GET /health · POST /chat · POST /transcribe (· POST /analyze, legacy)
-import { getSettings } from './store.js?v=250';
+import { getSettings } from './store.js?v=251';
 
 export function aiConfig() { const s = getSettings(); return { url: (s.aiUrl || '').replace(/\/+$/, ''), token: s.aiToken || '' }; }
 export function aiReady() { return !!aiConfig().url; }

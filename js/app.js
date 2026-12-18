@@ -1,8 +1,8 @@
-import * as store from './store.js?v=250';
-import * as ai from './ai.js?v=250';
-import { searchFoods } from './foods.js?v=250';
+import * as store from './store.js?v=251';
+import * as ai from './ai.js?v=251';
+import { searchFoods } from './foods.js?v=251';
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -125,7 +125,7 @@ function renderTrack() {
     const ttl = el('div', 'mt'); ttl.append(el('b', '', MT[mt]), el('span', '', list.length ? Math.round(sum(list).k) + ' ккал' : ''));
     const plus = btn('mplus', '', () => openManual('', mt)); plus.innerHTML = '<svg><use href="#i-plus"/></svg>'; plus.setAttribute('aria-label', 'Добавить в ' + MT[mt].toLowerCase());
     head.append(ttl, plus); card.append(head);
-    for (const m of list) card.append(mealRow(m, () => openMealEdit(m.id)));
+    for (const m of list) card.append(swipeable(mealRow(m, () => openMealEdit(m.id)), () => deleteWithUndo(m)));
     box.append(card);
   }
   if (!items.length) box.append(el('p', 'note center', 'Сфоткай или надиктуй внизу — тренер сам разложит по приёмам. Или жми ＋ у нужного приёма.'));
@@ -139,6 +139,34 @@ function mealRow(m, onClick) {
   const n = el('div', 'rowmain'); n.append(el('b', '', m.name), el('small', '', `Б ${Math.round(m.p)} · Ж ${Math.round(m.f)} · У ${Math.round(m.c)}${m.approx ? ' · ≈' : ''}`));
   r.append(pic, n, el('span', 'rowend', Math.round(m.k) + ' ккал'), el('span', 'chev', '›'));
   r.addEventListener('click', onClick); return r;
+}
+function deleteWithUndo(m) {
+  const date = selected, snap = { ...m };
+  removeMeal(m.id, date);
+  toast('Удалено: ' + m.name, { action: 'Вернуть', fn: () => { (state.days[date] ||= []).push(snap); state.days[date].sort((a, b) => (a.t || 0) - (b.t || 0)); persist(); renderPage(); } });
+}
+let openSwipe = null;
+function swipeable(row, onDelete) {
+  const w = el('div', 'swipe'); const del = btn('swdel', 'Удалить', () => { w.classList.add('gone'); setTimeout(onDelete, 180); });
+  w.append(del, row);
+  let x0 = 0, y0 = 0, dx = 0, base = 0, drag = false, decided = false, moved = false;
+  const set = (v, anim) => { row.style.transition = anim ? 'transform .22s cubic-bezier(.2,.9,.25,1)' : 'none'; row.style.transform = v ? `translateX(${v}px)` : ''; };
+  const close = () => { set(0, true); base = 0; if (openSwipe === close) openSwipe = null; };
+  row.addEventListener('touchstart', e => { if (openSwipe && openSwipe !== close) openSwipe(); const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; dx = 0; drag = false; decided = false; moved = false; }, { passive: true });
+  row.addEventListener('touchmove', e => {
+    const t = e.touches[0], mx = t.clientX - x0, my = t.clientY - y0;
+    if (!decided) { if (Math.abs(mx) < 8 && Math.abs(my) < 8) return; decided = true; drag = Math.abs(mx) > Math.abs(my) * 1.2; }
+    if (!drag) return; e.preventDefault(); moved = true;
+    dx = Math.min(0, base + mx); set(dx < -96 ? -96 + (dx + 96) * .6 : dx);
+  }, { passive: false });
+  row.addEventListener('touchend', () => {
+    if (!drag) return;
+    if (dx < -170) { set(-w.offsetWidth, true); w.classList.add('gone'); setTimeout(onDelete, 200); }
+    else if (dx < -45) { set(-96, true); base = -96; openSwipe = close; }
+    else close();
+  });
+  row.addEventListener('click', e => { if (moved || base) { e.stopImmediatePropagation(); e.preventDefault(); moved = false; if (base) close(); } }, true);
+  return w;
 }
 function renderNudges() {
   const box = $('nudges'); box.replaceChildren();
