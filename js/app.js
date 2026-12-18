@@ -1,8 +1,8 @@
-import * as store from './store.js?v=241';
-import * as ai from './ai.js?v=241';
-import { searchFoods } from './foods.js?v=241';
+import * as store from './store.js?v=242';
+import * as ai from './ai.js?v=242';
+import { searchFoods } from './foods.js?v=242';
 
-const VERSION = '2.4.1';
+const VERSION = '2.4.2';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -40,7 +40,7 @@ function sheet(title, build) {
   const d = $('sheet'); if (!d.open) d.showModal(); d.querySelector('.sheetbody').scrollTop = 0;
   return c;
 }
-const closeSheet = () => { const d = $('sheet'); if (d.open) d.close(); };
+const closeSheet = () => { const d = $('sheet'); if (d.open) d.close(); d.style.bottom = ''; d.querySelector('.sheetbody').style.maxHeight = ''; };
 function field(label, input) { const w = el('div'); const l = el('label', 'f', label); if (input.id) l.htmlFor = input.id; w.append(l, input); return w; }
 function inp(type, value, attrs = {}) { const i = el('input'); i.type = type; if (value !== undefined && value !== null) i.value = value; Object.assign(i, attrs); if (type === 'number') { i.inputMode = 'decimal'; i.step = attrs.step || 'any'; } return i; }
 function seg(options, value, onChange) {
@@ -394,6 +394,17 @@ function applyOps(date, ops, images) {
   if (!state.days[date].length) delete state.days[date];
   return out;
 }
+function splitEntry(id) {
+  const day = state.days[selected] || []; const i = day.findIndex(x => x.id === id); if (i < 0) return;
+  const m = day[i], group = uid();
+  const parts = m.items.map((it, j) => {
+    const v = {}; for (const x of 'kpfc') v[x] = fmt(Number(it[x]) || 0);
+    const g = Number(it.grams) > 0 ? fmt(Number(it.grams)) : null; const name = it.name.charAt(0).toUpperCase() + it.name.slice(1);
+    return { id: uid(), t: (m.t || Date.now()) + j, name, meal: m.meal, ...v, group, note: j === 0 ? (m.note || '') : '', conf: m.conf, approx: m.approx, source: m.source,
+      photo: m.photo, photoMid: m.photoMid, base: g ? { name, unit: 'г', per: g, ...v } : { name, unit: 'порция', per: 1, ...v }, qty: g || 1 };
+  });
+  day.splice(i, 1, ...parts); persist();
+}
 function undoTurn(m) {
   const u = undoMap.get(m.id); if (!u) return;
   u.next = structuredClone(state.days[u.date] || []);
@@ -568,8 +579,14 @@ function openMealEdit(id) {
     const mt = seg(MT_ORDER.map(x => [x, MT[x]]), m.meal || 'snack'); mt.style.marginTop = '12px'; c.append(mt);
     if (m.items?.length) {
       const p = el('div', 'panel glass'); p.append(el('b', '', 'Из чего состоит' + (m.conf ? ` · уверенность ${({ high: 'высокая', medium: 'средняя', low: 'низкая' })[m.conf] || m.conf}` : '')));
-      const ul = el('ul', 'result'); for (const it of m.items) { const li = el('li'); li.append(el('span', '', it.name + (it.grams ? ` · ${fmt(it.grams)} г` : '')), el('span', 'small', Math.round(it.k) + ' ккал')); ul.append(li); }
-      p.append(ul); if (m.note) p.append(el('p', 'note', m.note)); c.append(p);
+      const ul = el('ul', 'result');
+      for (const it of m.items) {
+        const li = el('li'); const l = el('span', 'itl'); l.append(el('span', '', it.name + (it.grams ? ` · ${fmt(it.grams)} г` : '')), el('small', 'itm', `Б ${fmt(it.p)} · Ж ${fmt(it.f)} · У ${fmt(it.c)}`));
+        li.append(l, el('span', 'small', Math.round(it.k) + ' ккал')); ul.append(li);
+      }
+      p.append(ul); if (m.note) p.append(el('p', 'note', m.note));
+      if (m.items.length > 1) { const sb = btn('btn tinted block', 'Разбить на отдельные записи', () => { splitEntry(m.id); closeSheet(); renderPage(); toast(`Разбил на ${m.items.length} записи`); }); sb.style.marginTop = '10px'; p.append(sb); }
+      c.append(p);
     }
     const row = el('div', 'btnrow'); row.style.marginTop = '14px';
     row.append(btn('btn primary', 'Готово', () => {
@@ -1077,7 +1094,13 @@ function onViewport() {
   const open = kb > 80 && document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
   document.body.classList.toggle('kb', open);
   const dock = $('dock'), chat = $('chat');
-  if (open && !$('sheet').open) {
+  const sh = $('sheet'), body = sh.querySelector('.sheetbody');
+  if (open && sh.open) {
+    sh.style.bottom = Math.max(0, kb) + 'px';
+    body.style.maxHeight = (vv.height - 12) + 'px';
+    const a = document.activeElement; if (body.contains(a)) setTimeout(() => a.scrollIntoView({ block: 'nearest' }), 30);
+  } else { sh.style.bottom = ''; body.style.maxHeight = ''; }
+  if (open && !sh.open) {
     dock.style.top = (vv.offsetTop + vv.height - dock.offsetHeight - 6) + 'px'; dock.style.bottom = 'auto';
     chat.style.top = vv.offsetTop + 'px'; chat.style.height = vv.height + 'px'; chat.style.bottom = 'auto';
     const box = $('msgs'); box.scrollTop = box.scrollHeight;

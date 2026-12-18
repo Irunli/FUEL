@@ -410,3 +410,9 @@ body.chatting{overflow:hidden}
 .sheetfoot .btn{min-height:52px;font-size:16px}
 .bub .pics img{cursor:pointer}
 .typing{vertical-align:middle}
+
+.result .itl{display:flex;flex-direction:column;gap:2px;min-width:0}
+.result .itm{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+body.kb .sheetfoot{display:none}
+body.kb .sheetbody{padding-bottom:12px}
+dialog.sheet{transition:bottom .12s ease}
