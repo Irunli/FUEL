@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="css/app.css?v=242">
+<link rel="stylesheet" href="css/app.css?v=250">
 <title>FUEL. — дневник питания</title>
 </head>
 <body>
@@ -185,10 +185,10 @@
 
 <!-- Coach chat -->
 <section class="chat" id="chat" hidden aria-label="Чат с тренером">
-  <header class="chathead glass">
-    <button class="backbtn" data-act="chat-close" aria-label="Назад">‹ <span id="chatDay">Сегодня</span></button>
-    <div class="chattitle"><b>Тренер</b><span class="small" id="chatSum"></span></div>
-    <span style="width:72px"></span>
+  <header class="chathead glass" data-act="chat-close" role="button" aria-label="Открыть дневник">
+    <svg class="mring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15" fill="none" stroke="var(--hair)" stroke-width="4"/><circle id="chatRing" cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 94.2" transform="rotate(-90 18 18)"/></svg>
+    <div class="chattitle"><b><span id="chatDay">Сегодня</span> · <span id="chatSum"></span></b><span class="small" id="chatMacro"></span></div>
+    <span class="chev">›</span>
   </header>
   <div class="msgs" id="msgs"></div>
 </section>
@@ -208,7 +208,8 @@
 </div>
 
 <nav class="tabbar glass" aria-label="Разделы">
-  <button data-go="track" class="on"><svg><use href="#i-track"/></svg><span>Сегодня</span></button>
+  <button data-go="chat" class="on"><svg><use href="#i-chat"/></svg><span>Чат</span></button>
+  <button data-go="track"><svg><use href="#i-track"/></svg><span>Дневник</span></button>
   <button data-go="dishes"><svg><use href="#i-dish"/></svg><span>Блюда</span></button>
   <button data-go="lab"><svg><use href="#i-lab"/></svg><span>Lab</span></button>
   <button data-go="eco"><svg><use href="#i-eco"/></svg><span>Расходы</span></button>
@@ -226,6 +227,6 @@
 
 <div id="toast" class="toast glass" role="status" aria-live="polite" hidden><span id="toastText"></span><button id="toastAct" class="link" hidden></button></div>
 
-<script type="module" src="js/app.js?v=242"></script>
+<script type="module" src="js/app.js?v=250"></script>
 </body>
 </html>

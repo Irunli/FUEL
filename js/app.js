@@ -1,8 +1,8 @@
-import * as store from './store.js?v=242';
-import * as ai from './ai.js?v=242';
-import { searchFoods } from './foods.js?v=242';
+import * as store from './store.js?v=250';
+import * as ai from './ai.js?v=250';
+import { searchFoods } from './foods.js?v=250';
 
-const VERSION = '2.4.2';
+const VERSION = '2.5.0';
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined && txt !== null) n.textContent = txt; return n; };
 const btn = (cls, txt, fn) => { const b = el('button', cls, txt); b.type = 'button'; if (fn) b.addEventListener('click', fn); return b; };
@@ -71,12 +71,13 @@ async function compress(file, max, q) {
 const PAGES = ['track', 'dishes', 'lab', 'eco', 'stats', 'settings'];
 function go(page, { push = true } = {}) {
   if (page === 'memory') page = 'dishes';
-  if (page === 'chat') { go('track', { push: false }); openChat(); return; }
-  if (!PAGES.includes(page)) page = 'track';
-  closeChat(true);
-  for (const p of PAGES) $('page-' + p).hidden = p !== page;
+  if (page !== 'chat' && !PAGES.includes(page)) page = 'chat';
+  const isChat = page === 'chat';
+  for (const p of PAGES) $('page-' + p).hidden = isChat || p !== page;
+  $('chat').hidden = !isChat; document.body.classList.toggle('chathome', isChat);
   document.querySelectorAll('.tabbar [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === page));
-  $('dock').hidden = page !== 'track';
+  $('dock').hidden = !(isChat || page === 'track');
+  if (isChat) { $('mini').hidden = true; if (push && location.hash !== '#chat') history.replaceState(null, '', '#chat'); renderChat(); return; }
   if (page !== 'track') $('mini').hidden = true;
   if (push && location.hash.slice(1) !== page) history.replaceState(null, '', '#' + page);
   renderPage(page);
@@ -274,21 +275,16 @@ async function stopRecording(sendIt) {
 }
 
 // ---------- COACH CHAT ----------
-function openChat() {
-  $('chat').hidden = false; document.body.classList.add('chatting'); $('dock').hidden = false; $('mini').hidden = true;
-  renderChat();
-  if (location.hash !== '#chat') history.pushState(null, '', '#chat');
-}
-function closeChat(silent) {
-  if ($('chat').hidden) return;
-  $('chat').hidden = true; document.body.classList.remove('chatting');
-  if (!silent) { if (location.hash === '#chat') history.back(); else go('track', { push: false }); }
-}
-addEventListener('popstate', () => { if (!$('chat').hidden && location.hash !== '#chat') { $('chat').hidden = true; document.body.classList.remove('chatting'); renderTrack(); } });
+function openChat() { if ($('chat').hidden) go('chat'); else renderChat(); }
+function closeChat() { go('track'); }
 function renderChat() {
   const box = $('msgs'); box.replaceChildren();
   $('chatDay').textContent = selected === localDate() ? 'Сегодня' : asDate(selected).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-  const s = sum(dayMeals()); $('chatSum').textContent = `${Math.round(s.k)} / ${state.goals.k} ккал · Б ${Math.round(s.p)} г`;
+  const s = sum(dayMeals()), g = state.goals;
+  $('chatSum').textContent = `${Math.round(s.k)} / ${g.k} ккал`;
+  $('chatMacro').textContent = `Б ${Math.round(s.p)}/${g.p} · Ж ${Math.round(s.f)}/${g.f} · У ${Math.round(s.c)}/${g.c}`;
+  $('chatRing').setAttribute('stroke-dasharray', `${Math.min(s.k / g.k, 1) * 94.2} 94.2`);
+  $('chatDay').textContent = dayText(selected).split(',')[0];
   const list = state.chats[selected] || [];
   if (!list.length) {
     box.append(el('div', 'hint', 'Скинь фото еды или скажи голосом: «на завтрак омлет из трёх яиц и капучино, на обед нази горенг». Я разложу по приёмам, посчитаю и запишу в день.' +
@@ -1081,7 +1077,7 @@ document.addEventListener('click', e => {
 $('day').addEventListener('change', e => { if (e.target.value) { selected = e.target.value; renderTrack(); } });
 $('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
 document.querySelectorAll('#periodSeg button').forEach(b => b.addEventListener('click', () => { period = +b.dataset.period; renderStats(); }));
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('chat').hidden && !$('sheet').open) closeChat(); });
+
 let lastToday = localDate();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && localDate() !== lastToday) { if (selected === lastToday) selected = localDate(); lastToday = localDate(); renderPage(); } });
 
@@ -1117,7 +1113,7 @@ new ResizeObserver(() => { if (document.body.classList.contains('kb')) onViewpor
   state = await store.load();
   await store.save(state, { now: true });
   const h = location.hash.slice(1);
-  if (h.startsWith('health')) importHealth(h); else go(h || 'track', { push: false });
+  if (h.startsWith('health')) importHealth(h); else go(h || 'chat', { push: false });
   syncComposer();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const hadController = !!navigator.serviceWorker.controller;
